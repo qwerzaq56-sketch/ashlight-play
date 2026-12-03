@@ -651,6 +651,8 @@ function sync(api, dt) {
   for (const l of lv.lamps || []) {
     const o = O.lamps[l.id], on = L.lampOn(g, l);
     let fl = 1; if (on && S.lamps[l.id].until > 0 && S.lamps[l.id].until - S.t < 3 && Math.sin(S.t * 14) > 0) fl = 0.3;
+    // Tripo lamps whose globe material is in (town3d glassGlow): the glass itself lights up, no sphere over it
+    const gls = l._glass && l._glass.length ? l._glass : null; if (gls) for (const u of gls) u.uOn.value = on ? fl : 0; o.bulb.visible = !gls;
     o.bulb.material.emissiveIntensity = on ? (o.pool ? 0.72 : 1.3) * fl : 0.05; if (o.tri) o.bulb.material.opacity = on ? 0.6 * fl : 0; o.light.intensity = on ? (o.pool ? 2.3 : 1.4) * fl : 0; if (o.pool) o.pool.material.opacity = on ? 0.42 * fl : 0; o.disc.visible = on; o.ring.material.opacity = on ? 0.3 : 0.08; o.glow.visible = on;
     // the glow fades in its own, longer fog: LAMPFOG times the street fog's start and end, so a lit lamp shows further than the street but still sinks into the dark
     // sit the glow a little toward the camera so the fogged bulb does not show as a dark dot in its middle
@@ -788,6 +790,7 @@ window.V3 = {
   look(dx, dy) { yaw += dx * 0.0028; pitch = L.clamp(pitch + dy * 0.0022, 0.05, 1.1); },
   turn(v) { yaw += v; },
   dbgO() { return O; },
+  get cam() { return camera; }, get scene() { return scene; }, get renderer() { return renderer; },   // for leveledit.js (12-03)
   dbgSkirt(on) { if (on !== undefined) SK.on = !!on; return SK; },
   // where a sim point (cm, h = height in cm) lands on screen: x, y in 0..1; behind = it is behind the camera
   toScreen(x, y, h) { const v = V(x, y, h || 0).project(camera); const behind = v.z > 1; return { x: (v.x + 1) / 2, y: (1 - v.y) / 2, behind }; },

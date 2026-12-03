@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>화분 나누기 확인</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14161c; color: #dfe6f4; font-family: "Malgun Gothic", sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #ui { position: fixed; left: 12px; top: 12px; background: rgba(8,10,16,.9); border: 1px solid #2c3246; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.7; }
+  #ui b { color: #7fd0ff; font-weight: normal; }
+  label { display: block; cursor: pointer; }
+  .dim { color: #8a92a8; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <b>화분 나누기 확인</b>
+  <div class="dim">왼쪽 끌기: 돌리기 · 오른쪽 끌기: 옮기기 · 휠: 가까이</div>
+  <label><input type="checkbox" id="col"> 화분마다 색 구분 (빨강 · 초록 · 파랑)</label>
+  <label><input type="checkbox" id="orig" checked> 원래 묶음 같이 보기 (왼쪽)</label>
+  <div class="dim" id="info"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>window.TOWN_EDITS = {};</script>
+<script src="town3d.js?v=potview5"></script>
+<script>
+const R = new THREE.WebGLRenderer({ antialias: true }); R.outputEncoding = THREE.sRGBEncoding; R.setPixelRatio(devicePixelRatio);
+document.body.appendChild(R.domElement);
+const S = new THREE.Scene(); S.background = new THREE.Color(0x14161c);
+S.add(new THREE.HemisphereLight(0xdfe6ff, 0x2a241c, 0.8));
+const d = new THREE.DirectionalLight(0xfff2e0, 1.4); d.position.set(1.5, 3, 2); S.add(d);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(4, 64), new THREE.MeshStandardMaterial({ color: 0x060607, roughness: 1 })); floor.rotation.x = -Math.PI / 2; S.add(floor);
+const cam = new THREE.PerspectiveCamera(35, 1, 0.02, 50); cam.position.set(0.35, 1.5, 4.6);
+const oc = new THREE.OrbitControls(cam, R.domElement); oc.target.set(0.35, 0.3, 0); oc.update();
+const COLS = [0xff5050, 0x50ff60, 0x5090ff];
+let orig = null, parts = [];
+function place(G, x) { const s = G.s.clone(true); const c = G.b.getCenter(new THREE.Vector3()); const g = new THREE.Group(); s.position.set(-c.x, -G.b.min.y, -c.z); g.add(s); g.position.x = x; S.add(g); return g; }
+function tint(g, col) { g.traverse(o => { if (o.isMesh) { if (!o.userData.m0) o.userData.m0 = o.material; o.material = col === null ? o.userData.m0 : new THREE.MeshLambertMaterial({ color: col }); } }); }
+function layout() {
+  const cl = document.getElementById("col").checked;
+  orig.visible = document.getElementById("orig").checked; tint(orig, cl ? 0x777777 : null);
+  parts.forEach((g, i) => tint(g, cl ? COLS[i] : null));
+}
+// the three pot files (P07c_1..3.glb) side by side, the original trio on the left
+(function wait() {
+  if (!TOWN.GL.P07c || !TOWN.GL.P07c_1 || !TOWN.GL.P07c_2 || !TOWN.GL.P07c_3) return setTimeout(wait, 200);
+  orig = place(TOWN.GL.P07c, -0.55);
+  parts = [1, 2, 3].map(i => place(TOWN.GL["P07c_" + i], 0.45 + i * 0.45));
+  document.getElementById("info").textContent = "삼각형 수: 원래 " + count(orig) + " · 나눈 것 " + parts.map(count).join(" + ");
+  layout();
+})();
+function count(g) { let n = 0; g.traverse(o => { if (o.isMesh) n += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; }); return n; }
+for (const id of ["col", "orig"]) document.getElementById(id).onchange = layout;
+function frame() { const w = innerWidth, h = innerHeight; R.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); R.render(S, cam); requestAnimationFrame(frame); }
+frame();
+</script>
+</body>
+</html>

@@ -102,7 +102,9 @@ function guide(dt, evs) {
   }
 }
 
-function setFloat(sp, text, sec) { if (sp && window.SFX) SFX.voice(sp, text); floats.push({ sp, text, until: simT + (sec || 4.5) }); if (floats.length > 4) floats.shift(); }
+function setFloat(sp, text, sec, keysTo) { if (sp && window.SFX) SFX.voice(sp, text); floats.push({ sp, text, until: keysTo ? Infinity : simT + (sec || 4.5), keys: keysTo }); if (floats.length > 4) floats.splice(Math.max(0, floats.findIndex(f => !f.keys)), 1); }
+// first time a control is taught: the line stays until one of its keys is pressed (pressed[] names: "f", "q", "rclick", ...)
+function keyFloat(ks, text) { setFloat("", text, 0, ks); }
 function say(lines, done) { release(); dlg = { items: lines.map(([sp, text]) => ({ sp, text })), i: 0, done }; }
 function talk(key, done) {
   const T = D.T[key], items = T.lines.map(([sp, text]) => ({ sp, text }));
@@ -152,11 +154,11 @@ function beginChapter() {
   if (lines.length) say(lines, after); else after();
 }
 function chapterStarted() {
-  if (ch.id === "m9") talk("m9a", () => { ST.unlock.throw = true; setFloat("", "(빛 구슬을 받았다. 오른쪽 버튼 또는 G: 빛 던지기 — 꺼진 등을 켜거나 그림자를 잠깐 멈춘다. 한 번에 빛 1칸.)", 7); save(); });
+  if (ch.id === "m9") talk("m9a", () => { ST.unlock.throw = true; keyFloat(["g", "rclick"], "(빛 구슬을 받았다. 오른쪽 버튼 또는 G: 빛 던지기 — 꺼진 등을 켜거나 그림자를 잠깐 멈춘다. 한 번에 빛 1칸.)"); save(); });
   if (ch.id === "m10") talk("m10g", () => setFloat("", "(감시카메라는 주차장 반대쪽 벽 위에 있다.)", 4));
   if (ch.id === "m14") say([["나", "...가만히 있어 보자."]]);
   if (ch.id === "m12") say([["", "어둡다. 내 머리의 불은 꺼져 있다. 불이 없으니, 그림자도 보이지 않는다."], ["감시카메라", "봤지. 밝으면, 이렇게 돼."], ["", "(대답하지 않았다.)"]],
-    () => { setFloat("", "(F: 머리의 불 다시 켜기)", 8); setFloat("나", "...불, 다시 켤 수 있을까.", 6); });
+    () => { keyFloat(["f"], "(F: 머리의 불 다시 켜기)"); setFloat("나", "...불, 다시 켤 수 있을까.", 6); });
 }
 function nextChapter() {
   if (ST.ci + 1 >= D.CH.length) { mode = "end"; return; }
@@ -243,7 +245,7 @@ function script(dt, evs) {
   }
   cs.gazeT = (ch.rl || []).some(r => cs.rlT[r.id] > 0) ? Math.max(cs.gazeT, 0) + dt : 0;
   // bear (B), from map 4 on
-  if (ch.bear && !ST.unlock.bear && near(ch.bear.x, ch.bear.y, 3)) { ST.unlock.bear = true; setFloat("", "주차된 차 옆에 곰인형이 떨어져 있다. 내 거다. (B: 곰인형 안기)", 6); save(); }
+  if (ch.bear && !ST.unlock.bear && near(ch.bear.x, ch.bear.y, 3)) { ST.unlock.bear = true; setFloat("", "주차된 차 옆에 곰인형이 떨어져 있다. 내 거다.", 6); keyFloat(["b"], "(B: 곰인형 안기)"); save(); }
   if (pressed.b && ST.unlock.bear && D.MEMORY[ch.id] && !cs.bearDone) { cs.bearDone = 1; setFloat("", D.MEMORY[ch.id], 6); }
 
   guide(dt, evs);
@@ -286,7 +288,7 @@ const CHS = {
         if (i === 0) { setFloat("", "지지직— 가로등이 꺼졌다. 다음 가로등은 아직 켜져 있다.", 5); setFloat("나", "...저기까지만.", 4); }
         else { setFloat("", "또 꺼졌다. 이제 하나 남았다.", 5); setFloat("나", "...왜 내가 가면 꺼져?", 4); }
       } else {
-        cs.st = 8; say([["", "마지막 가로등마저 툭 꺼졌다. 아무것도 보이지 않는다."], ["", "어둠 속. 내 모습만 겨우 보인다."], ["나", "...아무도 없어?"], ["나", "엄마...?"], ["", "(F: 머리의 불 켜기)"]], () => { cs.st = 9; });
+        cs.st = 8; say([["", "마지막 가로등마저 툭 꺼졌다. 아무것도 보이지 않는다."], ["", "어둠 속. 내 모습만 겨우 보인다."], ["나", "...아무도 없어?"], ["나", "엄마...?"], ["", "(F: 머리의 불 켜기)"]], () => { cs.st = 9; keyFloat(["f"], "(F: 머리의 불 켜기)"); });
       }
     }
     if (cs.st === 9 && pressed.f && !cs.lit) { cs.lit = 1; p.cells = p.max = 1; fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.6, r: 400 }); say(ch.onLight); }
@@ -349,14 +351,14 @@ const CHS = {
     if (cs.stage === 0) { c.sleep = 1; if (p.x > mx(17)) { cs.stage = 1; say([["", "그림자 하나가 불빛 가장자리까지 기어 온다."], ["소녀", "저리 가! ...팡!"]], () => {
       fx.push({ kind: "flash", x: mx(30), y: my(16), t0: simT, dur: 0.6, r: 600 }); c.sleep = 0; c.x = mx(46); c.y = my(16); c.mode = "stun"; c.stunT = 3; cd.path = [[mx(45.5), my(16), 180]];
       say([["", "소녀의 불이 확 밝아지자 그림자가 움찔 물러났다. 사라지지는 않았다. 소녀의 불이 잠깐 가물거린다."], ["", "(Q: 섬광 — 가까이 온 그림자를 잠깐 밀어낸다. 없애지는 못하고, 쓰고 나면 한동안 불이 약해진다.)"]],
-        () => { ST.unlock.flash = true; cs.stage = 2; cs.s2 = cs.t; save(); });
+        () => { ST.unlock.flash = true; cs.stage = 2; cs.s2 = cs.t; save(); keyFloat(["q"], "(Q: 섬광 — 가까이 온 그림자를 잠깐 밀어낸다.)"); });
     }); } }
     if (cs.stage === 2 && (evs.some(e => e.type === "stun") || cs.t - cs.s2 > 25)) { cs.stage = 3; const hitIt = evs.some(e => e.type === "stun");
       setTimeout(() => say(hitIt ? [["나", "...물러났다. 그런데 불이 약해졌어."]] : [], () => talk("m5", () => { cs.stage = 4; setFloat("", "(소녀 너머 골목으로 가면 된다.)", 4); })), hitIt ? 900 : 0); }
   },
   m7() {
     const S = g.S, p = S.pl;
-    if (!cs.talked && p.x > mx(27)) { cs.talked = 1; talk("m7", () => { ST.unlock.hood = true; save(); setFloat("", "(C: 후드 쓰기 · 벗기 — 빛이 덜 새서 가까이 와야 들킨다. 대신 느려지고 뛸 수 없다.)", 7); }); }
+    if (!cs.talked && p.x > mx(27)) { cs.talked = 1; talk("m7", () => { ST.unlock.hood = true; save(); keyFloat(["c"], "(C: 후드 쓰기 · 벗기 — 빛이 덜 새서 가까이 와야 들킨다. 대신 느려지고 뛸 수 없다.)"); }); }
     // gap shadows: walking past a gap with the light showing (no hood) wakes the ones in it, and they burst out after the child
     let woke = 0;
     S.crs.forEach(c => { if (c.sleep > 0 && c.mode !== "gone" && !p.cover && Math.hypot(c.x - p.x, c.y - p.y) < m(12)) { c.sleep = 0; c.mode = "chase"; c.seeT = 1; c.lostT = 0; c.lastSeen = [p.x, p.y]; c.path = null; woke++; } });
@@ -533,6 +535,7 @@ let view = { x: 0, y: 0, sc: 1 };
 function screenToWorld(sx, sy) { return [(sx - cv.width / 2) / view.sc + view.x, (sy - cv.height / 2) / view.sc + view.y]; }
 function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  if (!dlg && floats.some(f => f.keys)) floats = floats.filter(f => !(f.keys && f.keys.some(k => pressed[k])));
   cv.width = innerWidth; cv.height = innerHeight; dk.width = cv.width; dk.height = cv.height;
   if (mode === "card") cardT += dt;
   if (mode === "play" && !dlg && !menuOpen) {
