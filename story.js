@@ -740,14 +740,52 @@ function drawScene() {
   }
 }
 
+// M1T: temporary tuning panel for map 1's starting light (12-03). Values are kept in localStorage; fog(k) scales the
+// street fog's near/far from whatever view3d set (wide/near/tight), remembering that base so it never compounds.
+const M1T = (() => {
+  const DEF = { hemi: 0.2, moon: 0.34, sky: 0.4, fog: 2.35 };   // picked by the user 12-03
+  const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);   // the panel and saved values are for the work PC only
+  const KEY = "ashlight_m1tune", v = Object.assign({}, DEF, LOCAL ? JSON.parse(localStorage.getItem(KEY) || "{}") : {});
+  let base = null, last = null;
+  const fog = k => {
+    const f = V3.scene && V3.scene.fog; if (!f) return;
+    if (!last || f.near !== last[0] || f.far !== last[1]) base = [f.near, f.far];   // view3d changed it: take the new base
+    f.near = base[0] * k; f.far = base[1] * k; last = [f.near, f.far];
+  };
+  const ROWS = [["hemi", "주변광(인공광 번짐)", 0, 1.6, 0.02], ["moon", "달빛", 0, 1.5, 0.02], ["sky", "하늘·안개 밝기", 0.2, 1.5, 0.02], ["fog", "안개 거리 배율", 0.6, 3, 0.05]];
+  let el = null;
+  const save = () => localStorage.setItem(KEY, JSON.stringify(v));
+  const draw = () => {
+    if (!el) {
+      el = document.createElement("div"); el.id = "m1tune";
+      el.style.cssText = "position:fixed;right:12px;top:44px;z-index:50;background:rgba(8,10,16,.82);border:1px solid #2a3040;border-radius:6px;padding:8px 10px;font-size:12px;color:#dfe6f5;display:grid;grid-template-columns:auto 120px 34px;gap:4px 8px;align-items:center";
+      el.addEventListener("keydown", e => e.stopPropagation(), true);
+      document.body.appendChild(el);
+    }
+    el.innerHTML = `<b style="grid-column:1/4;color:#c9b27a">맵 1 시작 빛 (임시)</b>` +
+      ROWS.map(([k, t, a, b, s]) => `<span>${t}</span><input type="range" min="${a}" max="${b}" step="${s}" value="${v[k]}" data-k="${k}"><span id="m1v_${k}">${(+v[k]).toFixed(2)}</span>`).join("") +
+      `<span style="grid-column:1/4;display:flex;gap:6px;margin-top:4px"><button data-a="def">기본값</button><button data-a="copy">값 복사</button><span style="color:#8a93a8">걸을수록 원래 어둠으로 내려감</span></span>`;
+    el.querySelectorAll("input").forEach(i => i.oninput = () => { v[i.dataset.k] = +i.value; $("m1v_" + i.dataset.k).textContent = (+i.value).toFixed(2); save(); });
+    el.querySelector('[data-a="def"]').onclick = () => { Object.assign(v, DEF); save(); draw(); };
+    el.querySelector('[data-a="copy"]').onclick = e => { navigator.clipboard.writeText(JSON.stringify(v)); e.target.textContent = "복사됨"; };
+  };
+  const show = on => { if (!LOCAL) return; if (on && !el) draw(); if (el) el.hidden = !on; };
+  return { v, fog, show };
+})();
+
 const API3 = {
   look() {
     const id = ch.id;
+    M1T.show(id === "m1" && mode === "play");
+    if (id !== "m1") M1T.fog(1);
     if (id === "m1") {   // the road home darkens with cs.dk (0..1), then the lamps go, then the head lamp
-      if (cs.st >= 8) return { bg: 0x040508, hemi: cs.lit ? 0.24 : 0.05, ground: 0x2a2e38, moon: 0 };
+      if (cs.st >= 8) { M1T.fog(1); return { bg: 0x040508, hemi: cs.lit ? 0.24 : 0.05, ground: 0x2a2e38, moon: 0 }; }
       const k = cs.st >= 3 ? 1 : cs.dk || 0, mix = (a, b) => Math.round(a + (b - a) * k);
-      // 12-03: the start is an ordinary evening street (dusk-blue sky and haze, moonlight); it sinks to the old dark as the windows go out
-      return { bg: (mix(0x2c, 0x05) << 16) | (mix(0x36, 0x06) << 8) | mix(0x52, 0x0b), hemi: 1.2 - 1.06 * k, ground: 0x2a2e38, moon: 0.9 * (1 - k) };
+      // 12-03: the start is an ordinary evening street (dusk-blue sky and haze, moonlight); it sinks to the old dark as the windows go out.
+      // Start values come from M1T (temporary tuning panel); the end values are the old dark ones.
+      const t = M1T.v, sk = t.sky;
+      M1T.fog(t.fog + (1 - t.fog) * k);
+      return { bg: (mix(0x2c * sk, 0x05) << 16) | (mix(0x36 * sk, 0x06) << 8) | mix(0x52 * sk, 0x0b), hemi: t.hemi + (0.14 - t.hemi) * k, ground: 0x2a2e38, moon: t.moon * (1 - k) };
     }
     if (id === "m12") return { bg: 0x030305, hemi: cs.lit ? 0.18 : 0.04, ground: 0x1b1e26 };
     if (id === "m14") return { bg: 0x121a2c, hemi: 0.42, ground: 0x2a3040, moon: 0.4 };
