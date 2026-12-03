@@ -207,6 +207,7 @@ function panel() {
   </details>
   <h4>저장</h4>
   <div class="dim">작업은 이 브라우저에 자동으로 남습니다. 다른 사람(공개판)에게 보이려면 파일로 저장해 story/town_edits.js에 덮어쓰세요.</div>
+  ${LOCAL ? `<div class="row"><button id="le-apply" title="이 장의 수정 · 추가와 배치 파라미터를 story/town_edits.js에 바로 씁니다. 다른 장은 파일 값 그대로.">장 ${TOWN.CHAP} 바로 적용 (이 PC)</button><span class="dim" id="le-apst"></span></div>` : ""}
   <div class="row"><button id="le-save">파일로 저장</button><button id="le-copy">JSON 복사</button><button id="le-drop">작업본 버리기</button></div>
   <div class="row"><button id="le-chap0">이 장의 소품 수정 모두 지우기</button></div>`;
   status();
@@ -227,6 +228,7 @@ function onPanel(ev) {
   else if (id === "le-add") { const c = orbit.target; addProp($("le-kind").value, [c.x, 0, c.z]); }
   else if (id === "le-prm0") { snap(); TOWN.ED.param = {}; save(); rebuild(); }
   else if (id === "le-save") saveFile();
+  else if (id === "le-apply") applyLocal();
   else if (id === "le-copy") { navigator.clipboard && navigator.clipboard.writeText(JSON.stringify(TOWN.ED, null, 1)); t.textContent = "복사함"; }
   else if (id === "le-drop") { if (confirm("이 브라우저의 작업본을 버리고 town_edits.js 값으로 돌아갈까요?")) { snap(); try { localStorage.removeItem(TOWN.EDKEY); } catch (e) {} TOWN.ED = window.TOWN_EDITS ? JSON.parse(JSON.stringify(window.TOWN_EDITS)) : {}; rebuild(); } }
   else if (id === "le-chap0") { if (confirm(`장 ${TOWN.CHAP}의 소품 수정 · 추가를 모두 지울까요? (Ctrl+Z로 되돌릴 수 있음)`)) { snap(); TOWN.ED.chap[TOWN.CHAP] = { set: {}, add: [] }; save(); rebuild(); } }
@@ -261,6 +263,21 @@ function snapMode() {
   const s = $("le-snap") && $("le-snap").checked;
   tc.setTranslationSnap(s ? 0.1 : null); tc.setRotationSnap(s ? Math.PI / 12 : null); tc.setScaleSnap(s ? 0.05 : null);
 }
+// "바로 적용": only on this PC (page served from localhost). story/tools/edits_server.py on 8814 merges the current chapter
+// (and the shared placement parameters) into story/town_edits.js; the published site never shows the button.
+const LOCAL = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+async function applyLocal() {
+  const st = $("le-apst"), ch = TOWN.CHAP, c = (TOWN.ED.chap || {})[ch] || { set: {}, add: [] };
+  st.textContent = "쓰는 중…";
+  try {
+    const res = await fetch("http://127.0.0.1:8814/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chap: ch, data: c, param: TOWN.ED.param || {} }) });
+    const j = await res.json(); if (!j.ok) throw new Error(j.error || res.status);
+    window.TOWN_EDITS = j.edits;
+    st.textContent = `적용함 ${new Date().toLocaleTimeString("ko-KR", { hour12: false })} · 고친 것 ${Object.keys(c.set || {}).length} · 추가 ${(c.add || []).length}`;
+  } catch (e) {
+    st.textContent = "저장 서버가 꺼져 있습니다: python -I story/tools/edits_server.py";
+  }
+}
 async function saveFile() {
   const txt = "// Level edits from the in-game editor (leveledit.js). param: placement parameters; chap.<id>.set: per-prop transforms\n// (three.js metres / radians) keyed by kind@x,y of the default layout; chap.<id>.add: props added in the editor.\nwindow.TOWN_EDITS = " + JSON.stringify(TOWN.ED, null, 1) + ";\n";
   if (window.showSaveFilePicker) {
@@ -283,6 +300,17 @@ function loadTC() {
     const s = document.createElement("script"); s.textContent = src; document.head.appendChild(s);
   });
 }
+// r128's scale gizmo only has tiny white uniform-scale boxes at the axis tips. Add a big yellow cube in the middle (axis "XYZ").
+// TC scales "XYZ" by |end|/|start| from the gizmo centre, which explodes when the grab is on the centre itself, so while it is
+// dragged the objectChange handler replaces that with a screen drag: right / up grows, left / down shrinks.
+let uni = null; const ptr = [0, 0];
+function addUniformHandle(tc) {
+  const gz = tc.children.find(c => c.gizmo && c.picker); if (!gz) return;
+  const vis = new T.Mesh(new T.BoxGeometry(0.2, 0.2, 0.2), new T.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+  const hit = new T.Mesh(new T.BoxGeometry(0.34, 0.34, 0.34), new T.MeshBasicMaterial({ visible: false }));
+  vis.name = hit.name = "XYZ"; vis.renderOrder = Infinity;
+  gz.gizmo.scale.add(vis); gz.picker.scale.add(hit);
+}
 function init() {
   if (ready) return ready;
   ready = (T.OrbitControls ? Promise.resolve() : load(CDN + "OrbitControls.js")).then(() => T.TransformControls ? 0 : loadTC()).then(() => {
@@ -290,9 +318,17 @@ function init() {
     pn = document.createElement("div"); pn.id = "lePn"; pn.hidden = true; document.body.appendChild(pn);
     edCam = new T.PerspectiveCamera(55, innerWidth / innerHeight, 0.05, 600);
     orbit = new T.OrbitControls(edCam, ov); orbit.screenSpacePanning = false; orbit.enableDamping = false; orbit.maxPolarAngle = Math.PI * 0.495;
-    tc = new T.TransformControls(edCam, ov); tc.setSize(0.9);
-    tc.addEventListener("dragging-changed", e => { orbit.enabled = !e.value; if (e.value) snap(); else panel(); });
-    tc.addEventListener("objectChange", () => { if (sel) { record(sel); helper.setFromObject(sel.grp); } });
+    tc = new T.TransformControls(edCam, ov); tc.setSize(0.9); addUniformHandle(tc);
+    tc.addEventListener("dragging-changed", e => {
+      orbit.enabled = !e.value; uni = e.value && tc.mode === "scale" && tc.axis === "XYZ" && sel ? { x: ptr[0], y: ptr[1], s: sel.grp.scale.clone() } : null;
+      if (e.value) snap(); else panel();
+    });
+    tc.addEventListener("objectChange", () => {
+      if (!sel) return;
+      if (uni) sel.grp.scale.copy(uni.s).multiplyScalar(Math.exp(((ptr[0] - uni.x) - (ptr[1] - uni.y)) * 0.004));
+      record(sel); helper.setFromObject(sel.grp);
+    });
+    addEventListener("pointermove", e => { ptr[0] = e.clientX; ptr[1] = e.clientY; }, true);
     helper = new T.BoxHelper(undefined, 0x7fd0ff); helper.visible = false;
     work = new T.AmbientLight(0xffffff, 0);
     ov.addEventListener("pointerdown", e => { downAt = [e.clientX, e.clientY, tc.axis]; });
