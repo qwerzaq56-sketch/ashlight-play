@@ -18,6 +18,21 @@ const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 
 
 const lam = (c, e, ei) => new THREE.MeshLambertMaterial({ color: c, emissive: e || 0, emissiveIntensity: ei === undefined ? 1 : ei });
 // soft round glow for lit lamp heads: a sprite that ignores fog, so a lamp that is on reads from far down the street
+// light shaft under a lit Tripo lamp (12-03, values the user picked in the main session's test panel): a frustum from the
+// globe's centre straight down, top/bottom radius in m, a = strength (times the glow's fog fade), lo = strength at the
+// bottom (top = 1), edge = rim falloff power, tf = fade length at the top (fraction of the height). POOLFOG: the ground
+// pool fades over this many times the street fog.
+const SHAFT = { top: 0.45, bot: 2.7, a: 0.05, lo: 0.65, edge: 2.1, tf: 0.02 }, POOLFOG = 1.5;
+const SHAFT_VS = "varying vec3 vN; varying vec3 vV; varying float vY; uniform float uH;\nvoid main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); vY = position.y/uH; gl_Position = projectionMatrix*mv; }";
+const SHAFT_FS = "varying vec3 vN; varying vec3 vV; varying float vY; uniform vec3 uC; uniform float uA; uniform float uLo; uniform float uE; uniform float uTf;\nvoid main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), uE); float h = smoothstep(0.0, 0.03, vY) * mix(uLo, 1.0, vY) * smoothstep(1.0, 1.0 - uTf, vY); gl_FragColor = vec4(uC, uA*e*h); }";
+function lightShaft(T, col) {
+  const H = T.y, geo = new THREE.CylinderGeometry(1, 1, 1, 64, 12, true), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const t = p.getY(i) + 0.5, r = SHAFT.bot + (SHAFT.top - SHAFT.bot) * t; p.setXYZ(i, T.x + p.getX(i) * r, 0.01 + (H - 0.01) * t, T.z + p.getZ(i) * r); }
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: SHAFT_VS, fragmentShader: SHAFT_FS,
+    uniforms: { uC: { value: new THREE.Color(col) }, uA: { value: 0 }, uH: { value: H }, uLo: { value: SHAFT.lo }, uE: { value: SHAFT.edge }, uTf: { value: SHAFT.tf } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+}
 const LAMPFOGS = { 1: "길과 같게", 2: "2배", 3: "3배", 4: "4배" };
 let LAMPFOG = LAMPFOGS[localStorage.getItem("ashlight_lampfog")] ? +localStorage.getItem("ashlight_lampfog") : 3;
 let GLOW = null;
@@ -497,12 +512,21 @@ function build(game, chapter, api) {
     }
     o.bulb = new THREE.Mesh(new THREE.SphereGeometry(gr || (l.big ? 0.34 : 0.16), 16, 10), gr ? new THREE.MeshLambertMaterial({ color: 0x4a4844, emissive: col, emissiveIntensity: 1, transparent: true, opacity: 0.92 }) : lam(0x333333, col, 1)); o.bulb.position.copy(V(gr && l._gx !== undefined ? l._gx : l.x, gr && l._gy !== undefined ? l._gy : l.y, l._tri ? l._gz : h + (l.big ? 4 : 10))); o.tri = !!l._tri; if (l._sq) o.bulb.scale.set(l._sq[0], 1, l._sq[1]); add(o.bulb);
     // a warm pool of light on the asphalt under a lit lamp (additive, follows the lamp's light)
-    if (gr) { o.pool = flat(new THREE.PlaneGeometry((l.r || 240) * 2.6 / 100, (l.r || 240) * 2.6 / 100), new THREE.MeshBasicMaterial({ map: glowTex(), color: col, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), l.x, l.y, 1.2); }
+    // 12-03 (values the user picked in the main session's test panel): the pool sits under the globe, out of the fog but
+    // fading on its own over POOLFOG x the street fog (out of the fog alone it would pop out bright far down the road),
+    // and a light shaft (additive frustum) falls from the globe's centre straight down to the ground
+    if (gr) {
+      const px = l._gx !== undefined ? l._gx : l.x, py = l._gy !== undefined ? l._gy : l.y;
+      o.pool = flat(new THREE.PlaneGeometry((l.r || 240) * 2.6 / 100, (l.r || 240) * 2.6 / 100), new THREE.MeshBasicMaterial({ map: glowTex(), color: col, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }), px, py, 1.2);
+      o.shaft = lightShaft(V(px, py, l._tri ? l._gz : h), l.kind === "dead" ? 0x8fc8ff : 0xffb060); add(o.shaft);
+    }
     o.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
     o.glow.scale.setScalar(gr ? 0.95 : (l.big ? 2.6 : 1.6)); o.glow.position.copy(o.bulb.position); add(o.glow);
-    if (gr) { o.glow.material.color.setHex(0xffb060); o.glow.material.opacity = 0.6; o.bulb.material.emissive.setHex(0xffb460); o.bulb.material.color.setHex(0x2a2620); }
+    // Tripo lamps: warm sodium tint, except the blue "dead" lamps (lit by a bolt), which keep their blue
+    const blue = l.kind === "dead";
+    if (gr) { o.glow.material.color.setHex(blue ? 0x8fc8ff : 0xffb060); o.glow.material.opacity = 0.6; o.bulb.material.emissive.setHex(blue ? 0x9fd0ff : 0xffb460); o.bulb.material.color.setHex(blue ? 0x20262e : 0x2a2620); }
     if (l.kind === "fuse") o.box = boxMesh(l.x - 16, l.y + 8, l.x + 16, l.y + 24, 90, 150, lam(0x5a4a2a, 0xffa040, 0.6));
-    o.light = new THREE.PointLight(gr ? 0xffb066 : col, 0, ((l.r || 240) * (gr ? 3.4 : 2.4)) / 100, gr ? 1.1 : 1.5); o.light.position.copy(o.bulb.position).setY((h - 20) / 100); add(o.light);
+    o.light = new THREE.PointLight(gr ? (blue ? 0x9cc8ff : 0xffb066) : col, 0, ((l.r || 240) * (gr ? 3.4 : 2.4)) / 100, gr ? 1.1 : 1.5); o.light.position.copy(o.bulb.position).setY((h - 20) / 100); add(o.light);
     o.disc = flat(new THREE.CircleGeometry((l.r || 240) / 100, 48), basic(col, 0.06), l.x, l.y, 1.5);
     o.ring = flat(new THREE.RingGeometry((l.r || 240) / 100 - 0.05, (l.r || 240) / 100, 64), basic(col, 0.3), l.x, l.y, 2);
     o.col = col; O.lamps[l.id] = o;
@@ -633,6 +657,8 @@ function sync(api, dt) {
     o.glow.position.copy(camera.position).sub(o.bulb.position).setLength(0.5).add(o.bulb.position);
     const gd = camera.position.distanceTo(o.glow.position), f0 = VIEW.fog[0] * LAMPFOG, f1 = VIEW.fog[1] * LAMPFOG;
     o.glow.material.opacity = 0.9 * fl * (1 - L.clamp((gd - f0) / (f1 - f0), 0, 1));
+    if (o.shaft) { o.shaft.visible = on; o.shaft.material.uniforms.uA.value = SHAFT.a * (o.glow.material.opacity / 0.9); }
+    if (o.pool) { const pd = camera.position.distanceTo(o.pool.position), p0 = VIEW.fog[0] * POOLFOG, p1 = VIEW.fog[1] * POOLFOG; o.pool.material.opacity *= 1 - L.clamp((pd - p0) / (p1 - p0), 0, 1); }
     if (o.box) o.box.material.emissiveIntensity = S.lamps[l.id].fuse ? 0.8 : 0;
   }
   for (const w of O.windows) w.m.visible = api.windowOn(w.wx);

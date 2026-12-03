@@ -5,8 +5,8 @@
 // Looks only: the collision boxes are the lab walls, unchanged. Units are the game's (cm); V() maps to three.js metres.
 //
 // Art pass (12-02, ashlight-art): textures from the region concept tiles (tex/*.jpg: T01 asphalt, T03 brick, T04 stucco,
-// T05 brick with a lime base) and Tripo props (models/props/*.glb, made from the concept sheets in
-// F:\GPT\hangdong-dashboard\storyboards\region-concepts\assets). Props load once; a prop asked for before its file is in
+// T05 brick with a lime base) and Tripo props (models/props/*.glb, made from the region concept sheets).
+// Props load once; a prop asked for before its file is in
 // is placed when it arrives (same chapter only). Anything missing falls back to the old block shapes.
 (function () {
 const T = window.THREE;
@@ -409,6 +409,7 @@ function dress(o) {
 // over the lamp's point. dir: unit (dx, dy) from the pole toward the globe. Tripo P01s when it is in, else the concept P01 v3
 // built from parts: concrete pole, curved iron arm, two fuse boxes, short cut wires. Returns the globe radius (m).
 function lamp(add, V, l, h, dir, big, room) {
+  const POLE_ROT = Math.PI + 1.3;   // P02e hangs three transformers round its shaft; this turn and a 12 m pole keep them above the arm lamp (12-03)
   const [dx, dy] = dir, reach = big ? 95 : 75, px = l.x - dx * reach, py = l.y - dy * reach;
   const old = () => {
     const pm = new T.MeshLambertMaterial({ color: 0x9a968c, map: tex("cement"), emissive: 0x0e0d0b });
@@ -425,17 +426,37 @@ function lamp(add, V, l, h, dir, big, room) {
     const wm = new T.LineBasicMaterial({ color: 0x111111 });
     for (const k of [-1, 0, 1]) add(new T.Line(new T.BufferGeometry().setFromPoints([V(px, py, top - 25), V(px - dx * 30 + dy * k * 12, py - dy * 30 - dx * k * 12, top - 5 + k * 6)]), wm));
   };
+  // tall lamps (head over 4 m): no stretched street lamp; the arm lamp (P01p) at its own proportions bolted to a utility
+  // pole (P02e, 12 m: real utility poles run 10-16 m, and its transformers then sit above the arm). P01p measured 12-03: the plate (bottom 30 %) and the globe (centre 48 % up, 0.27 of the height across)
+  // lie on a diagonal of the file, plate -> globe = (-0.394, +0.486) in (x, z), so rot +0.681 turns it onto dir; the globe
+  // centre is 0.247 H ahead of the box centre, the plate's back 0.437 H behind. The P02e shaft is off the box centre by
+  // (-0.022, -0.023) of its height, about 0.16 m in radius at lamp height.
+  if (h > 400 && GL[PROP.armLamp.f] !== false && GL[PROP.pole.f] !== false) {
+    // globe over the lamp's point (the light's centre); where the wall is too close the whole lamp moves out a little.
+    // The pole's shaft is where a bolt hits the lamp (l._hx, l._hy; sim.js reads them, 12-03)
+    const S = 2.1, PH = 12.0, rP = 16, ahead = 0.247 * S * 100, back = 0.437 * S * 100, need = ahead + back + rP;
+    const push = Math.max(0, need - (room || 1e9));
+    const gx = l.x + dx * push, gy = l.y + dy * push; l._gx = gx; l._gy = gy;
+    const ax = gx - dx * ahead, ay = gy - dy * ahead;                       // arm lamp box centre
+    prop(add, V, "armLamp", ax, ay, h - 0.48 * S * 100, dx, dy, { h: S, rot: 0.681 });
+    // the pole turned (POLE_ROT) so its transformers hang clear of the lamp's arm
+    const sx = gx - dx * need, sy = gy - dy * need, pr = POLE_ROT, th = Math.atan2(dx, dy) + pr, ox = -0.022 * PH * 100, oz = -0.023 * PH * 100;
+    prop(add, V, "pole", sx - (ox * Math.cos(th) + oz * Math.sin(th)), sy - (-ox * Math.sin(th) + oz * Math.cos(th)), 0, dx, dy, { h: PH, rot: pr });
+    l._hx = sx; l._hy = sy;
+    l._tri = true; l._gz = h; l._sq = [1, 1];
+    return 0.135 * S * 1.04;
+  }
   if (GL[PROP.lampPost.f] === false) { old(); return 0.2; }
   // the Tripo street lamp (P01s, measured 12-03): the arm reaches along the file's +x (rot -90 deg turns +x toward dir); the globe's centre is 77 % up and
   // 0.087 of the height to +x of the bounding-box centre (the pole is at -0.104). Turn +x toward dir, globe over (l.x, l.y).
-  // The pole is 0.191 H behind the globe; where the wall is closer than that, narrow the lamp along its arm (down to 70 %),
-  // and past that push the whole lamp (globe a little out from the light's point) so the pole stays out of the wall.
-  const H = h / 100 / 0.77, arm = 0.191 * H * 100, lim = room || 1e9, sq = Math.max(0.7, Math.min(1, lim / arm));
-  const push = Math.max(0, arm * sq - lim), off = 0.087 * H * 100 * sq - push;
-  l._gx = l.x + dx * push; l._gy = l.y + dy * push;   // where the globe ended up: view3d puts the bulb and the light there
-  prop(add, V, "lampPost", l.x - dx * off, l.y - dy * off, 0, dx, dy, { fit: [0.318 * H * sq, H, 0.144 * H], rot: -Math.PI / 2 }, null, old);
+  // The pole is 0.191 H behind the globe; where the wall is closer than that, the whole lamp moves out (globe a little off the point).
+  // 12-03: at its own proportions (no squeeze), globe over the lamp's point; the pole's shaft is the bolt's hit point (l._hx, l._hy)
+  const H = h / 100 / 0.77, arm = 0.191 * H * 100, push = Math.max(0, arm - (room || 1e9));
+  l._gx = l.x + dx * push; l._gy = l.y + dy * push;   // where the globe is: view3d puts the bulb and the light there
+  l._hx = l._gx - dx * arm; l._hy = l._gy - dy * arm;
+  prop(add, V, "lampPost", l._gx - dx * 0.087 * H * 100, l._gy - dy * 0.087 * H * 100, 0, dx, dy, { fit: [0.318 * H, H, 0.144 * H], rot: -Math.PI / 2 }, null, old);
   // the globe is opaque in the file, so view3d's bulb wraps it (a touch larger) and glows only while the lamp is on
-  l._tri = true; l._gz = h; l._sq = [dx ? sq : 1, dy ? sq : 1];
+  l._tri = true; l._gz = h; l._sq = [1, 1];
   return 0.072 * H * 1.04;
 }
 // ground: the asphalt tile (T01), its pattern ~3 m across

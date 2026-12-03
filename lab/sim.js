@@ -473,7 +473,8 @@ function shellLand(g, s) {
     if (c.hits >= P.kill) { c.mode = "gone"; emit(g, "kill", { x: c.x, y: c.y }); msg(g, "괴물이 재가 되어 흩어졌다.", "info"); }
     else { c.mode = "stun"; c.stunT = P.lobStun * Math.min(1.2, Math.pow(g.d, -0.5)); emit(g, "stun", { x: c.x, y: c.y, shot: true }); }
   });
-  for (const l of lv.lamps || []) if ((l.shoot || l.lob) && l.kind === "dead" && !S.lamps[l.id].on && hyp(l.x - x, l.y - y) < R + 40 && !sightBlocked(g, x, y, l.x, l.y)) {
+  // a lamp is hit at its pole (l._hx, l._hy, set by the 3D view where the drawn pole stands; else the lamp's point)
+  for (const l of lv.lamps || []) if ((l.shoot || l.lob) && l.kind === "dead" && !S.lamps[l.id].on && hyp((l._hx ?? l.x) - x, (l._hy ?? l.y) - y) < R + 40 && !sightBlocked(g, x, y, l._hx ?? l.x, l._hy ?? l.y)) {
     S.lamps[l.id].on = true; S.lamps[l.id].until = S.t + (l.shotDur || 6); S.navVer++; emit(g, "shotlamp", { id: l.id, x: l.x, y: l.y });
   }
   for (const w of lv.switches || []) if ((w.shoot || w.lob) && hyp(w.x - x, w.y - y) < R + 30) act(g, { kind: "switch", id: w.id });
@@ -507,7 +508,7 @@ function stepBolt(g, b, dt) {
       else { c.mode = "stun"; c.stunT = P.shootStun * Math.min(1.2, Math.pow(g.d, -0.5)); emit(g, "stun", { x: c.x, y: c.y, shot: true }); }
       boltBurst(g, b, i); return true;
     }
-    for (const l of lv.lamps || []) if (l.shoot && l.kind === "dead" && !S.lamps[l.id].on && hyp(l.x - b.x, l.y - b.y) < 60) {
+    for (const l of lv.lamps || []) if (l.shoot && l.kind === "dead" && !S.lamps[l.id].on && hyp((l._hx ?? l.x) - b.x, (l._hy ?? l.y) - b.y) < 60) {   // hit at the pole
       S.lamps[l.id].on = true; S.lamps[l.id].until = S.t + (l.shotDur || 6); S.navVer++; emit(g, "shotlamp", { id: l.id, x: l.x, y: l.y }); boltBurst(g, b, -1); return true;
     }
     for (const w of lv.switches || []) if (w.shoot && hyp(w.x - b.x, w.y - b.y) < 55) { act(g, { kind: "switch", id: w.id }); boltBurst(g, b, -1); return true; }

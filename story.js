@@ -219,8 +219,8 @@ function script(dt, evs) {
       // m7: a catch rewinds to the checkpoint and the gap shadows go back to sleep in their gaps
       if (ch.lab || ch.id === "m7") resetShadows();
     }
-    if (e.type === "hit") { cs.weakT = WEAK; setFloat("", "섬광! ...불이 꺼질 듯 약해졌다. 앞이 잘 안 보인다.", 3.5); fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.45, r: 520 }); }
-    if (e.type === "stun") fx.push({ kind: "stun", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 90 });
+    if (e.type === "hit") { cs.weakT = WEAK; setFloat("", "섬광! ...불이 꺼질 듯 약해졌다. 앞이 잘 안 보인다.", 3.5); fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.45, r: 520 }, { kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.6, boost: 3.2, lr: 1100 }); if (window.FXF) FXF.flash(p.x, p.y); }
+    if (e.type === "stun") { fx.push({ kind: "stun", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 90 }); if (window.FXF) FXF.stun(e.x, e.y); }
     if (e.type === "shotlamp") fx.push({ kind: "pop", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 220 });
   }
   if (cs.weakT > 0) { cs.weakT -= dt; if (cs.weakT <= 0) { cs.weakT = 0; if (p.cells < 1 && p.max >= 1) p.cells = 1; setFloat("", "불이 다시 또렷해졌다.", 2.5); } }
@@ -761,7 +761,15 @@ const API3 = {
   camPos() { return camPos(); },
   rlSeen(id) { return cs.rlT[id] === -1; },
   bearTaken() { return !!ST.unlock.bear; },
-  flashK() { let b = { k: 0 }; for (const f of fx) if (f.kind === "flash" || f.kind === "pop") { const k = 1 - (simT - f.t0) / f.dur; if (k > b.k) b = { k: f.kind === "pop" ? k * 0.5 : k, x: f.x, y: f.y, r: f.r }; } return b; },
+  flashK() {   // boost: the Q flash briefly drives the 3D flash light much brighter and wider (fx_flash.js does the screen side)
+    let b = { k: 0 };
+    for (const f of fx) if (f.kind === "flash" || f.kind === "pop") {
+      const k = 1 - (simT - f.t0) / f.dur; if (k <= 0) continue;
+      const v = f.boost ? k * k * f.boost : f.kind === "pop" ? k * 0.5 : k;
+      if (v > b.k) b = { k: v, x: f.x, y: f.y, r: f.lr || f.r };
+    }
+    return b;
+  },
 };
 
 // ---------------- UI (HTML overlays) ----------------
