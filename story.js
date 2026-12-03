@@ -746,7 +746,8 @@ const API3 = {
     if (id === "m1") {   // the road home darkens with cs.dk (0..1), then the lamps go, then the head lamp
       if (cs.st >= 8) return { bg: 0x040508, hemi: cs.lit ? 0.24 : 0.05, ground: 0x2a2e38, moon: 0 };
       const k = cs.st >= 3 ? 1 : cs.dk || 0, mix = (a, b) => Math.round(a + (b - a) * k);
-      return { bg: (mix(0x0e, 0x05) << 16) | (mix(0x12, 0x06) << 8) | mix(0x20, 0x0b), hemi: 0.6 - 0.46 * k, ground: 0x2a2e38, moon: 0.4 * (1 - k) };
+      // 12-03: the start is an ordinary evening street (dusk-blue sky and haze, moonlight); it sinks to the old dark as the windows go out
+      return { bg: (mix(0x2c, 0x05) << 16) | (mix(0x36, 0x06) << 8) | mix(0x52, 0x0b), hemi: 1.2 - 1.06 * k, ground: 0x2a2e38, moon: 0.9 * (1 - k) };
     }
     if (id === "m12") return { bg: 0x030305, hemi: cs.lit ? 0.18 : 0.04, ground: 0x1b1e26 };
     if (id === "m14") return { bg: 0x121a2c, hemi: 0.42, ground: 0x2a3040, moon: 0.4 };
