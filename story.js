@@ -373,7 +373,7 @@ const CHS = {
   m9() {
     const S = g.S, p = S.pl;
     // the girl hops along the lane lamps that are lit, ahead of the player
-    const lane = ["g0", "d1", "d2", "d3", "d4", "d5", "h0"]; let tgt = "g0";
+    const lane = ["g0", "d1", "d2", "d3", "h0"]; let tgt = "g0";   // 12-03: three lane lamps, as many as the light cells
     for (const id of lane) { const l = g.byId[id]; if (L.lampOn(g, l) && l.x <= p.x + m(16)) tgt = id; }
     if (!cs.road) { const l = g.byId[tgt]; cs.girl = cs.girl || { x: mx(7), y: my(77) }; cs.girl.x += (l.x - cs.girl.x) * 0.06; cs.girl.y += (l.y + m(3) - cs.girl.y) * 0.06; }
     if (p.x < mx(90) && p.y > my(70) && p.x > mx(9) && !L.inZone(g, p.x, p.y) && simT - (cs.lavaT || -99) > 25) { cs.lavaT = simT; setFloat("소녀", ["용암 밟았다~! 아웃!", "거긴 용암이야! 빨리 불 있는 데로!", "에이, 또 밟았지?"][cs.lavaN = ((cs.lavaN || 0) + 1) % 3], 3); }

@@ -337,10 +337,33 @@ function dress(o) {
     }
   }
   // curbs along street faces (instanced from the Tripo curb), drain grates in them, manholes and asphalt patches out on the road
-  const curbs = [];
+  // (12-03) Runs along all four faces of every wall block except cars, end to end, so a lane's curb no longer stops where one
+  // block meets the next (short yard walls, small blocks and yard-house lot walls used to get none). Spots against another
+  // block or off the map are skipped.
+  // The drains, manholes and patches still step along the old front-based list, so their spots (and edits keyed by them) stay.
+  const curbs = [], roadCurbs = [], cstep = Math.max(20, PR.curbStep);
   for (const [ax, ay, bx, by, nx, ny] of fronts) {
     const len = Math.hypot(bx - ax, by - ay);
-    for (let u = 50; u < len - 40; u += Math.max(20, PR.curbStep)) { const x = ax + (bx - ax) * u / len + nx * 14, y = ay + (by - ay) * u / len + ny * 14; if (!solidNC(x + nx * 12, y + ny * 12)) curbs.push([x, y, nx, ny]); }
+    for (let u = 50; u < len - 40; u += cstep) { const x = ax + (bx - ax) * u / len + nx * 14, y = ay + (by - ay) * u / len + ny * 14; if (!solidNC(x + nx * 12, y + ny * 12)) roadCurbs.push([x, y, nx, ny]); }
+  }
+  // faces on the same line with the same facing are joined first, so blocks that meet leave no half-piece hole at the seam
+  const runs = new Map();
+  for (const w of walls) {
+    if (w.kind !== "wall" || cars.has(w)) continue;
+    for (const [nx, ny, c, a, b] of [[0, -1, w.y0, w.x0, w.x1], [0, 1, w.y1, w.x0, w.x1], [-1, 0, w.x0, w.y0, w.y1], [1, 0, w.x1, w.y0, w.y1]]) {
+      const key = nx + "," + ny + "," + c; if (!runs.has(key)) runs.set(key, { nx, ny, c, iv: [] }); runs.get(key).iv.push([a, b]);
+    }
+  }
+  for (const { nx, ny, c, iv } of runs.values()) {
+    iv.sort((p, q) => p[0] - q[0]);
+    const merged = []; for (const [a, b] of iv) { const l = merged[merged.length - 1]; if (l && a <= l[1] + 1) l[1] = Math.max(l[1], b); else merged.push([a, b]); }
+    for (const [a, b] of merged) {
+      const len = b - a, n = Math.floor(len / cstep); if (n < 1) continue;
+      for (let i = 0; i < n; i++) {
+        const t = a + (len - (n - 1) * cstep) / 2 + i * cstep, x = nx ? c + nx * 14 : t, y = nx ? t : c + ny * 14;
+        if (inb(x, y) && !solidNC(x + nx * 12, y + ny * 12) && !solidNC(x, y)) curbs.push([x, y, nx, ny]);
+      }
+    }
   }
   const inst = (k, list, scl, put) => {
     const go = () => { const G = GL[PROP[k].f]; if (!G || !list.length) return; let mesh = null; G.s.traverse(o => { if (o.isMesh && !mesh) mesh = o; }); if (!mesh) return;
@@ -354,9 +377,9 @@ function dress(o) {
   inst("curb", curbs, 1.0, ([x, y, nx, ny]) => [x, y, 0, Math.atan2(nx, ny)]);
   const road = [];
   { let s2 = ((walls.length * 7919 + 13) ^ SEED) >>> 0 || 13; const r2 = () => (s2 = (s2 * 16807) % 2147483647) / 2147483647;
-    curbs.forEach((c, i) => { if (i % PR.drainEvery === (PR.drainEvery >> 1) && r2() < 0.7) road.push(["drain", c[0] + c[2] * 40, c[1] + c[3] * 40, Math.atan2(c[2], c[3])]); });
-    curbs.forEach((c, i) => { if (i % PR.manholeEvery === (PR.manholeEvery >> 1)) road.push(["manhole", c[0] + c[2] * (160 + r2() * 120), c[1] + c[3] * (160 + r2() * 120), r2() * 6]); });
-    curbs.forEach((c, i) => { if (i % PR.patchEvery === (PR.patchEvery >> 1) && r2() < 0.8) road.push(["patch", c[0] + c[2] * (110 + r2() * 200), c[1] + c[3] * (110 + r2() * 200), r2() * 6]); }); }
+    roadCurbs.forEach((c, i) => { if (i % PR.drainEvery === (PR.drainEvery >> 1) && r2() < 0.7) road.push(["drain", c[0] + c[2] * 40, c[1] + c[3] * 40, Math.atan2(c[2], c[3])]); });
+    roadCurbs.forEach((c, i) => { if (i % PR.manholeEvery === (PR.manholeEvery >> 1)) road.push(["manhole", c[0] + c[2] * (160 + r2() * 120), c[1] + c[3] * (160 + r2() * 120), r2() * 6]); });
+    roadCurbs.forEach((c, i) => { if (i % PR.patchEvery === (PR.patchEvery >> 1) && r2() < 0.8) road.push(["patch", c[0] + c[2] * (110 + r2() * 200), c[1] + c[3] * (110 + r2() * 200), r2() * 6]); }); }
   for (const [k, x, y, ry] of road) if (!solid(x, y)) P(k, x, y, 0.3, Math.sin(ry), Math.cos(ry), k === "patch" ? { len: 1.4 + (x % 7) / 7 } : null);
   // windows: a frame, a pane (lit or dark) and, on the ground floor, iron bars
   const wgeo = new T.BoxGeometry(1, 1, 1), mtx = new T.Matrix4(), q = new T.Quaternion(), sc = new T.Vector3();
