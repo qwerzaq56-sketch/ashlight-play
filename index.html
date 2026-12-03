@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>전등을 단 아이 · 본편 프로토</title>
+<style>
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #05060a; color: #e8eefc; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; overflow: hidden; }
+  #cv, #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,255,255,.7); pointer-events: none; }
+  #prompt { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 6px 12px; border-radius: 6px; font-size: 15px; pointer-events: none; }
+  #prompt b { color: #c9b27a; margin-right: 4px; }
+  #tip { position: fixed; left: 14px; top: 132px; max-width: min(360px, 70vw); background: rgba(0,0,0,0.42); border-left: 2px solid rgba(255,210,122,0.6); border-radius: 4px; padding: 6px 12px; font-size: 14px; line-height: 1.5; color: #e8dcc0; text-align: left; pointer-events: none; }
+  #tip .h { display: none; }
+  #prompt .hold { margin-top: 5px; height: 5px; border-radius: 3px; background: #2a2e38; overflow: hidden; }
+  #prompt .hold span { display: block; height: 100%; background: linear-gradient(90deg, #c98a2a, #ffe3a0); }
+  #ov { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; padding: 0 12vw; }
+  #ov .big { font-size: 40px; letter-spacing: 2px; margin: 8px 0; }
+  #ov .num { font-size: 18px; color: #c9b27a; }
+  #ov .sub { color: #9aa3b8; font-size: 16px; }
+  #ov .prose { margin-top: 28px; font-size: 19px; line-height: 1.8; max-width: 760px; color: #d6dceb; }
+  #ov .prose.small { font-size: 13px; line-height: 1.6; color: #9aa3b8; max-height: 30vh; overflow: auto; }
+  #ov .more { margin-top: 26px; color: #6b7388; font-size: 13px; }
+  #ov .btns { pointer-events: auto; margin-top: 18px; }
+  button { font: inherit; background: #1b2030; color: #e8eefc; border: 1px solid #39405a; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+  button:hover { background: #262d44; }
+  #dlg { position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); width: min(780px, 90vw); background: rgba(8,10,16,0.92); border: 1px solid #2c3246; border-radius: 10px; padding: 16px 20px; cursor: pointer; }
+  #dlg .sp { font-weight: bold; margin-bottom: 6px; }
+  #dlg .tx { font-size: 18px; line-height: 1.6; }
+  #dlg .tx.nar { color: #b8c0d4; font-style: italic; }
+  #dlg .more { text-align: right; color: #59607a; font-size: 12px; }
+  #dlg .q { color: #9aa3b8; margin-bottom: 8px; }
+  #dlg button { display: block; width: 100%; text-align: left; margin: 6px 0; font-size: 16px; }
+  #dlg button b { color: #c9b27a; margin-right: 8px; }
+  #fl { position: fixed; left: 50%; top: 24vh; transform: translateX(-50%); width: min(720px, 90vw); text-align: center; pointer-events: none; }
+  #fl div { display: inline-block; margin: 4px auto; padding: 6px 12px; background: rgba(0,0,0,0.6); border-radius: 6px; font-size: 15px; color: #d6dceb; }
+  #fl div + div { display: block; width: fit-content; }
+  #hud { position: fixed; left: 14px; top: 12px; font-size: 13px; color: #b8c0d4; pointer-events: none; }
+  #hud .t { font-size: 15px; color: #e8eefc; margin-bottom: 4px; }
+  #hud .amb { color: #8fb38f; margin-top: 4px; }
+  #hud .keys { margin-top: 8px; display: grid; grid-template-columns: repeat(2, auto); gap: 4px 14px; }
+  kbd { display: inline-block; min-width: 14px; padding: 0 5px; margin-right: 5px; border: 1px solid #4a5068; border-radius: 4px; font-size: 11px; color: #e8eefc; background: #151925; text-align: center; }
+  #stats { position: fixed; right: 14px; top: 12px; width: 360px; max-height: 80vh; overflow: auto; background: rgba(8,10,16,0.92); border: 1px solid #2c3246; border-radius: 8px; padding: 12px; font-size: 13px; }
+  #stats .t, #menu .t { font-size: 15px; margin-bottom: 6px; }
+  #stats .dim { color: #8a92a8; margin-top: 4px; }
+  #stats table { margin-top: 8px; border-collapse: collapse; width: 100%; }
+  #stats td { border-top: 1px solid #222838; padding: 3px 4px; vertical-align: top; }
+  #menu { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(620px, 92vw); background: rgba(8,10,16,0.96); border: 1px solid #2c3246; border-radius: 10px; padding: 16px; }
+  #menu > button { margin: 0 6px 6px 0; }
+  #menu button.cur { outline: 1px solid #ffd27a; }
+  #menu .t2 { color: #9aa3b8; margin: 12px 0 6px; }
+  #menu .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  #menu .grid a { color: #b8c8ff; font-size: 13px; padding: 6px; border: 1px solid #2c3246; border-radius: 6px; text-decoration: none; }
+  #menu .grid button { font-size: 13px; padding: 6px; text-align: left; }
+  #gauge { position: fixed; left: 16px; bottom: 16px; pointer-events: none; font-size: 14px; color: #d6dceb; }
+  #gauge .row { display: flex; align-items: center; gap: 7px; margin-top: 8px; }
+  #gauge .lab { width: 22px; color: #b8c0d4; }
+  #gauge .cell { display: inline-block; width: 20px; height: 24px; border-radius: 50% 50% 45% 45%; background: #2a2e38; border: 2px solid #4a5068; }
+  #gauge .cell.on { background: radial-gradient(circle at 40% 35%, #fffbe8, #ffd27a 55%, #c98a2a); border-color: #ffe3a0; box-shadow: 0 0 10px #ffc860; }
+  #gauge .cell.on.weak { opacity: .45; box-shadow: none; }
+  #gauge .bar { display: inline-block; width: 150px; height: 10px; border-radius: 5px; background: #1b1f2a; border: 1px solid #3a4058; overflow: hidden; }
+  #gauge .bar span { display: block; height: 100%; background: #8fd18f; }
+  #gauge .bar.winded span { background: #e06a5a; }
+  #gauge .note { color: #e0a070; font-size: 12px; }
+  #inv { position: fixed; right: 16px; bottom: 16px; pointer-events: none; display: flex; align-items: center; gap: 8px; font-size: 14px; color: #b8c0d4; background: rgba(10,12,18,.55); padding: 6px 10px; border-radius: 6px; }
+  #inv[hidden] { display: none; }
+  #inv .fuse { display: inline-block; width: 14px; height: 26px; border-radius: 3px; background: #2a2e38; border: 2px solid #4a5068; }
+  #inv .fuse.on { background: linear-gradient(#d8dce4 0 22%, #ffb050 22% 78%, #d8dce4 78%); border-color: #ffd090; box-shadow: 0 0 8px #ffa040; }
+  #inv .note { font-size: 12px; color: #8a92a8; }
+  #dbgBtn { position: fixed; right: 10px; top: 10px; z-index: 30; font-size: 12px; padding: 4px 9px; opacity: .55; }
+  #dbgBtn:hover, #dbgBtn.on { opacity: 1; }
+  #dbg { position: fixed; right: 10px; top: 42px; z-index: 30; width: min(460px, 92vw); max-height: 80vh; overflow: auto; background: rgba(8,10,16,0.95); border: 1px solid #3a3020; border-radius: 8px; padding: 10px; font-size: 13px; }
+  #dbg[hidden] { display: none; }
+  #dbg .t { margin-bottom: 6px; color: #ffd27a; } #dbg .dim { color: #8a92a8; font-size: 11px; }
+  #dbg .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  #dbg .grid button { font-size: 12px; padding: 4px 5px; text-align: left; } #dbg .grid button.cur { outline: 1px solid #ffd27a; }
+  #dbg .row button.cur { outline: 1px solid #ffd27a; } #dbg .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; } #dbg .row button { font-size: 12px; padding: 3px 7px; }
+  #weakfx { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 60%, rgba(0,0,0,0) 28%, rgba(20,6,0,0.55) 62%, rgba(0,0,0,0.92) 100%); }
+  #resume { position: fixed; left: 50%; bottom: 8vh; transform: translateX(-50%); display: flex; gap: 10px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="weakfx"></div>
+<canvas id="cv"></canvas>
+<div id="cross" hidden></div>
+<div id="prompt" hidden></div>
+<div id="ov"></div>
+<div id="fl"></div>
+<div id="hud" hidden></div>
+<div id="gauge" hidden></div>
+<div id="inv" hidden></div>
+<button id="dbgBtn">디버그</button>
+<div id="dbg" hidden></div>
+<div id="tip" hidden></div>
+<div id="dlg" hidden></div>
+<div id="stats" hidden></div>
+<div id="menu" hidden></div>
+<div id="resume" hidden></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="splatkid/skinsplat128.js?v=14"></script>
+<script src="splatkid/game_hook.js?v=14"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
+<script src="lab/sim.js?v=1201a"></script>
+<script>window.LAB_LEVELS = []; function LAB_LEVEL(lv) { window.LAB_LEVELS.push(lv); }</script>
+<script src="lab/levels/34_s4alley.js?v=1201a"></script>
+<script src="lab/levels/35_s6guard.js?v=1201a"></script>
+<script src="lab/levels/36_s8wash.js?v=1201a"></script>
+<script src="lab/levels/37_s9stone.js?v=1201a"></script>
+<script src="lab/levels/38_s10cross.js?v=1201a"></script>
+<script src="lab/tuned_story.js?v=1201a"></script>
+<script src="data.js?v=1201a"></script>
+<script src="town3d.js?v=1203r"></script>
+<script src="view3d.js?v=1203m"></script>
+<script src="audio/voice/index.js?v=1201a"></script>
+<script src="sfx.js?v=1129a"></script>
+<script src="story.js?v=1201a"></script>
+</body>
+</html>
