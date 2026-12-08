@@ -174,6 +174,7 @@ function beginChapter() {
     const b = c.along === "y" ? [x, y - L / 2, x + s * W, y + L / 2] : [x - L / 2, y, x + L / 2, y + s * W];
     return [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])].map(Math.round).concat(["wall", 145, "car", c.col]);
   }));
+  if (window.TOWN && TOWN.parkSlots) lv.walls = TOWN.parkSlots(lv.walls);   // 12-08: parking slots -> real-sized car blocks (town3d.js)
   g = L.create(lv, { d: (window.LAB_TUNED && LAB_TUNED[lv.id] && LAB_TUNED[lv.id].d) || 1, seed: (Date.now() & 0xffff) + 1, mode: "game" }); dbgApply();
   cs.lv = lv; mode = "play"; V3.build(g, ch, API3);
   if (ch.repeat) cs.loops = 0;

@@ -107,8 +107,11 @@ const MODELS = { kid: { url: "models/child_walk.json", h: 1.25, clip: "ArmatureA
                  // the lit girl (12-04): her Tripo mesh, rigged in Tripo studio (Mixamo names, renamed to UE names by
                  // gen/art/girl/rig/mixamo_to_ue.py), with the same Mixamo walk / idle / run retargeted onto it (make_tripo.ps1).
                  // Her file faces +z (turned in place below).
-                 girl: { url: "models/girl_walk.glb?v=1204t1", h: 1.4, meshH: true, clip: "ArmatureAction", nat: 1.3, turn: Math.PI / 2,
-                         extra: { idle: "models/girl_idle_anim.json?v=1204t1", run: "models/girl_run_anim.json?v=1204t1" }, runNat: { run: 2.45 } },
+                 girl: { url: "models/girl_walk.glb?v=1204t1", h: 1.18, meshH: true, clip: "ArmatureAction", nat: 1.1, turn: Math.PI / 2,
+                         extra: { idle: "models/girl_idle_anim.json?v=1204t1", run: "models/girl_run_anim.json?v=1204t1",
+                                  jump: "models/girl_jump_anim.json?v=1208j", wave: "models/girl_wave_anim.json?v=1208j" },
+                         // 12-08 jump = Mixamo "Unarmed Jump Running" (in place): 0.2 s is the crouch, 1.3 s the landing; wave = "Waving"
+                         runNat: { run: 2.07 }, jumpWin: [0.2, 1.3] },
                  // layers: clips in the same file that move only their own bones (tongue_*, tentacle_*); they loop on top of the
                  // walk all the time, so the tongue and tentacles keep moving while the shadow stands
                  // skirt: the robe below the waist follows a simulated cloth net instead of the leg bones (see SK below)
@@ -766,7 +769,7 @@ function sync(api, dt) {
     // she faces where she walks, and the player while she stands; idle / walk / run follow her ground speed
     const gu = O.girl.userData, lp = gu.lastGp || gp, mv = Math.hypot(gp.x - lp.x, gp.y - lp.y), gsp = mv / 100 / Math.max(fdt, 1e-3);
     gu.lastGp = { x: gp.x, y: gp.y }; dressGirl(O.girl);
-    O.girl.position.copy(V(gp.x, gp.y, gp.h || 0));
+    O.girl.position.copy(V(gp.x, gp.y, CLIPS.girl && CLIPS.girl.jump ? 0 : gp.h || 0));   // the jump clip lifts her pelvis itself; the sim arc is only for the fallback pose
     O.girl.rotation.y = mv > 0.5 ? -Math.atan2(gp.y - lp.y, gp.x - lp.x) : -Math.atan2(p.y - gp.y, p.x - gp.x);
     // 12-08: mid-jump (gp.ju, story.js girlFollow) the jump clip is scrubbed by the jump's progress; waiting at the
     // edge of her light she waves the player over

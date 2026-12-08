@@ -238,6 +238,7 @@ function dress(o) {
   const solidNC = (x, y) => walls.some(w => !cars.has(w) && x > w.x0 && x < w.x1 && y > w.y0 && y < w.y1);
   const inb = (x, y) => !o.size || (x > 40 && y > 40 && x < o.size[0] - 40 && y < o.size[1] - 40);   // on the map's ground
   const done = new Set(), winL = [], winD = [], poles = [], props = [], fronts = [];
+  let nCar = 0, nTruck = 0;   // 12-08: mostly SUVs (all in the model's own white), one or two trucks per map
   for (const w of walls) {
     if (w.kind !== "wall") continue;
     const dx = w.x1 - w.x0, dy = w.y1 - w.y0, t = Math.min(dx, dy), L = Math.max(dx, dy);
@@ -246,8 +247,8 @@ function dress(o) {
     if (w.car) car(w, r);
     else if (t >= 240 && L >= 240) house(w, r);
     else if (L >= 240) yardWall(w.x0, w.y0, w.x1, w.y1, w.h || 210, r, true);
-    // (12-08) no more "long small block = car": those were short wall ends and underpass posts, drawn as toy-sized cars.
-    // Only blocks the level marks as car are cars.
+    // (12-08) a lone long small block is no car (wall ends, underpass posts were drawn as toy-sized cars); parking slots
+    // become real car blocks before the level is built (parkSlots below).
     else uvWorld(box(w.x0, w.y0, w.x1, w.y1, 0, 300, wallMat(0x8d8d86, "stucco")), 2.4, 0, 3);
   }
   function yardWall(x0, y0, x1, y1, h, r, gate, brickAs) {
@@ -275,8 +276,10 @@ function dress(o) {
   // parked car: a Tripo truck / SUV fitted to the block's footprint; the old extruded car until it loads or if it fails
   function car(w, r) {
     cars.add(w);
-    const along = w.x1 - w.x0 >= w.y1 - w.y0, L = (along ? w.x1 - w.x0 : w.y1 - w.y0), W = (along ? w.y1 - w.y0 : w.x1 - w.x0);
-    const k = r() < 0.5 ? "truck" : "suv", flip = r() < 0.5 ? 1 : -1, cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2;
+    const along = w.x1 - w.x0 >= w.y1 - w.y0, cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2;
+    const L = along ? w.x1 - w.x0 : w.y1 - w.y0, W = along ? w.y1 - w.y0 : w.x1 - w.x0;
+    const i = nCar++, truck = nTruck < 2 && (i === 1 || r() < 0.12), k = truck ? "truck" : "suv", flip = r() < 0.5 ? 1 : -1;
+    if (truck) nTruck++;
     // model length is along its z; face it along the block's long axis
     P(k, cx, cy, 0, along ? flip : 0, along ? 0 : flip, { len: L / 100 * 0.98 }, g => {
       const sh = new T.Mesh(new T.PlaneGeometry(L / 100 * 1.15, W / 100 * 1.3), new T.MeshBasicMaterial({ color: 0x000000, map: softShadowTex(), transparent: true, opacity: 0.55, depthWrite: false }));
@@ -698,7 +701,19 @@ function skyline() {
   m.geometry.translate(0, 44 / 2 - 9, 0); m.renderOrder = -1; return m;
 }
 function groundTex(W, H) { const t = tl.load(IMG.asphalt + "?v=1202a"); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; t.repeat.set(W / 300, H / 300); return t; }
-window.TOWN = { dress, skyline, groundTex, groundMat, initEnv, lamp, prop, has, PROP, STATS, GL, WAIT,
+// 12-08: parking slots = small long wall blocks that come in a set of the same size (map 10's lot: eight 60 x 138 blocks,
+// smaller than a car). Each becomes a 410 x 165 car block centred on it ([.., "wall", 145, "car"]), so the game collides
+// with the car it draws. story.js calls this on the level copy before the sim is built. Lone small blocks stay walls.
+function parkSlots(walls) {
+  const key = w => { if ((w[4] || "wall") !== "wall" || w[6] === "car") return null; const dx = w[2] - w[0], dy = w[3] - w[1], t = Math.min(dx, dy), L = Math.max(dx, dy); return L < 240 && L >= 90 && L / t >= 1.7 ? dx + "x" + dy : null; };
+  const n = {}; for (const w of walls) { const k = key(w); if (k) n[k] = (n[k] || 0) + 1; }
+  return walls.map(w => {
+    const k = key(w); if (!k || n[k] < 2) return w;
+    const along = w[2] - w[0] >= w[3] - w[1], cx = (w[0] + w[2]) / 2, cy = (w[1] + w[3]) / 2, hx = along ? 205 : 82.5, hy = along ? 82.5 : 205;
+    return [cx - hx, cy - hy, cx + hx, cy + hy].map(Math.round).concat(["wall", 145, "car"]);
+  });
+}
+window.TOWN = { dress, parkSlots, skyline, groundTex, groundMat, initEnv, lamp, prop, has, PROP, STATS, GL, WAIT,
   // level edit layer (leveledit.js)
   PARAM_DEF, REG, EDKEY, applyEdit, syncGlass, chapEd, get ED() { return ED; }, set ED(v) { ED = v; }, get PR() { return PR; }, get CHAP() { return CHAP; } };
 })();
