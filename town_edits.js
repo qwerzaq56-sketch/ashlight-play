@@ -1,4 +1,5 @@
-// Level edits from the in-game editor (leveledit.js), baked 12-03 from the editor's working copy (chapter m1).
+// Level edits from the in-game editor (leveledit.js). param: placement parameters; chap.<id>.set: per-prop transforms
+// (three.js metres / radians) keyed by kind@x,y of the default layout; chap.<id>.add: props added in the editor.
 window.TOWN_EDITS = {
  "chap": {
   "m1": {
@@ -297,6 +298,147 @@ window.TOWN_EDITS = {
      ]
     }
    ]
+  },
+  "m10": {
+   "set": {
+    "suv@920,2825": {
+     "pos": [
+      9.185,
+      0,
+      30.562
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "suv@1265,2825": {
+     "pos": [
+      12.665,
+      0,
+      30.704
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "suv@2075,2825": {
+     "pos": [
+      23.303,
+      0,
+      30.378
+     ],
+     "rot": [
+      0,
+      3.142,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "suv@2425,2825": {
+     "pos": [
+      27.289,
+      0,
+      30.263
+     ],
+     "rot": [
+      0,
+      3.142,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "suv@2425,2135": {
+     "pos": [
+      27.055,
+      0,
+      21.87
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "suv@2075,2135": {
+     "pos": [
+      23.296,
+      0,
+      22.022
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "suv@920,2135": {
+     "pos": [
+      9.185,
+      0,
+      22.123
+     ],
+     "rot": [
+      0,
+      3.142,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    },
+    "truck@1265,2135": {
+     "pos": [
+      12.665,
+      0,
+      21.873
+     ],
+     "rot": [
+      0,
+      3.142,
+      0
+     ],
+     "scl": [
+      4.018,
+      4.018,
+      4.018
+     ]
+    }
+   },
+   "add": []
   }
  }
 };

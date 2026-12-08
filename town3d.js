@@ -222,6 +222,7 @@ function prop(add, V, k, x, y, z, fx, fy, o, cb, fb) {
     grp.userData.base = { pos: grp.position.toArray(), rot: [grp.rotation.x, grp.rotation.y, grp.rotation.z], scl: grp.scale.toArray() };
     REG.push({ id, k, grp, added: !!o.added, ai: o.ai });
     const e = o.edit || (chapEd().set || {})[id]; if (e) applyEdit(grp, e);
+    if (o.after) o.after(grp, !!e);   // runs once the saved edit is on
   };
   if (GL[P.f] !== undefined) make(); else WAIT.push({ f: P.f, fn: make, fb, gen: GEN });
 }
@@ -238,6 +239,8 @@ function dress(o) {
   const solidNC = (x, y) => walls.some(w => !cars.has(w) && x > w.x0 && x < w.x1 && y > w.y0 && y < w.y1);
   const inb = (x, y) => !o.size || (x > 40 && y > 40 && x < o.size[0] - 40 && y < o.size[1] - 40);   // on the map's ground
   const done = new Set(), winL = [], winD = [], poles = [], props = [], fronts = [];
+  const v0 = V(0, 0, 0), vx = V(100, 0, 0).sub(v0), vy = V(0, 100, 0).sub(v0), vdet = vx.x * vy.z - vy.x * vx.z;
+  const toGame = p => { const dx = p.x - v0.x, dz = p.z - v0.z; return [(dx * vy.z - vy.x * dz) / vdet * 100, (vx.x * dz - dx * vx.z) / vdet * 100]; };   // three -> game cm
   let nCar = 0, nTruck = 0;   // 12-08: mostly SUVs (all in the model's own white), one or two trucks per map
   for (const w of walls) {
     if (w.kind !== "wall") continue;
@@ -281,10 +284,19 @@ function dress(o) {
     const i = nCar++, truck = nTruck < 2 && (i === 1 || r() < 0.12), k = truck ? "truck" : "suv", flip = r() < 0.5 ? 1 : -1;
     if (truck) nTruck++;
     // model length is along its z; face it along the block's long axis
-    P(k, cx, cy, 0, along ? flip : 0, along ? 0 : flip, { len: L / 100 * 0.98 }, g => {
-      const sh = new T.Mesh(new T.PlaneGeometry(L / 100 * 1.15, W / 100 * 1.3), new T.MeshBasicMaterial({ color: 0x000000, map: softShadowTex(), transparent: true, opacity: 0.55, depthWrite: false }));
-      sh.rotation.x = -Math.PI / 2; sh.rotation.z = along ? 0 : Math.PI / 2; sh.position.copy(V(cx, cy, 1)); add(sh);
-    }, () => oldCar(w, r));
+    // 12-08: once a saved edit has moved / turned the car, the shadow and the game's wall block (w is the sim's own wall,
+    // so collision follows) go where the car now stands
+    P(k, cx, cy, 0, along ? flip : 0, along ? 0 : flip, { len: L / 100 * 0.98, after: (g, edited) => {
+      let x = cx, y = cy, ax = along, sc = 1;
+      if (edited && g.visible) {
+        [x, y] = toGame(g.position); ax = Math.abs(Math.sin(g.rotation.y - Math.atan2(along ? flip : 0, along ? 0 : flip))) < 0.707 ? along : !along;
+        sc = g.scale.x / g.userData.base.scl[0];
+        const hx = (ax ? L : W) * sc / 2, hy = (ax ? W : L) * sc / 2; w.x0 = x - hx; w.x1 = x + hx; w.y0 = y - hy; w.y1 = y + hy;
+      }
+      if (!g.visible) return;
+      const sh = new T.Mesh(new T.PlaneGeometry(L * sc / 100 * 1.15, W * sc / 100 * 1.3), new T.MeshBasicMaterial({ color: 0x000000, map: softShadowTex(), transparent: true, opacity: 0.55, depthWrite: false }));
+      sh.rotation.x = -Math.PI / 2; sh.rotation.z = ax ? 0 : Math.PI / 2; sh.position.copy(V(x, y, 1)); add(sh);
+    } }, null, () => oldCar(w, r));
   }
   function oldCar(w, r) {
     const col = w.carCol || CARS[r() * CARS.length | 0], along = w.x1 - w.x0 >= w.y1 - w.y0;
