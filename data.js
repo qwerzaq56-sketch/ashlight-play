@@ -6,7 +6,7 @@ const S = 30, m = v => Math.round(v * S);
 const R = (x, y, w, h, k) => [m(x), m(y), m(x + w), m(y + h)].concat(k ? [k] : []);
 const lamp = (id, x, y, r, extra) => Object.assign({ id, x: m(x), y: m(y), kind: "fixed", r }, extra || {});
 // walk maps keep their lamp radii as written (WIDEN grows lamp r for the lab puzzle maps only)
-const walk = o => { const lv = Object.assign({ creatures: [], lamps: [], walls: [], slots: [], switches: [], pickups: [], gates: [], chargers: [], plans: [] }, o), rs = [...lv.lamps, ...lv.chargers].map(l => l.r); WIDEN(lv); [...lv.lamps, ...lv.chargers].forEach((l, i) => { l.r = rs[i]; }); return lv; };
+const walk = o => { const lv = Object.assign({ creatures: [], lamps: [], walls: [], slots: [], switches: [], pickups: [], gates: [], chargers: [], plans: [] }, o); WIDEN(lv, true); return lv; };
 
 // the town road (maps 1-3 and 14-15 share it): a long road with houses on both sides
 // the town street (maps 1-3, 14): parked cars along the south wall, away from the lamp poles on the north side

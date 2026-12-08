@@ -105,7 +105,7 @@ function guide(dt, evs) {
 function setFloat(sp, text, sec, keysTo) { if (sp && window.SFX) SFX.voice(sp, text); floats.push({ sp, text, until: keysTo ? Infinity : simT + (sec || 4.5), keys: keysTo }); if (floats.length > 4) floats.splice(Math.max(0, floats.findIndex(f => !f.keys)), 1); }
 // first time a control is taught: the line stays until one of its keys is pressed (pressed[] names: "f", "q", "rclick", ...)
 function keyFloat(ks, text) { setFloat("", text, 0, ks); }
-function say(lines, done) { release(); dlg = { items: lines.map(([sp, text]) => ({ sp, text })), i: 0, done }; }
+function say(lines, done) { if (!lines.length) { if (done) done(); return; } release(); dlg = { items: lines.map(([sp, text]) => ({ sp, text })), i: 0, done }; }
 function talk(key, done) {
   const T = D.T[key], items = T.lines.map(([sp, text]) => ({ sp, text }));
   items.push({ choice: T.choices.map(c => c[0]), key, stat: T.stat, who: T.who, replies: T.choices.map(c => c[1]) });
@@ -126,6 +126,34 @@ function advance() {
   if (dlg.i >= dlg.items.length) { const d = dlg.done; dlg = null; if (d) d(); }
 }
 
+// shadows keep about a body apart (their cloaks are ~1 m wide; the lab sim lets them stack on one path),
+// without being pushed through a wall, a closed gate or an obstacle (same solids as lab/sim.js uses for bodies)
+const SHADOW_GAP = 100;
+function spreadShadows(g) {
+  const cs_ = g.S.crs.filter(c => c.mode !== "gone"); if (cs_.length < 2) return;
+  for (let it = 0; it < 2; it++) spreadOnce(g, cs_);
+}
+function spreadOnce(g, cs_) {
+  for (let a = 0; a < cs_.length; a++) for (let b = a + 1; b < cs_.length; b++) {
+    const A = cs_[a], B = cs_[b]; let dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
+    if (d >= SHADOW_GAP) continue;
+    if (d < 1e-3) { dx = Math.cos(a + b); dy = Math.sin(a + b); d = 1; }
+    const k = (SHADOW_GAP - d) / 2 / d;
+    A.x -= dx * k; A.y -= dy * k; B.x += dx * k; B.y += dy * k;
+  }
+  const off = g.S.pl.off, solid = [];
+  for (const w of g.walls) if (!(w.kind === "phantom" && off) && !(w.kind === "shadow" && !off)) solid.push(w);
+  for (const o of g.gates) if (!L.gateOpen(g, o)) solid.push(o);
+  for (const o of g.obs) if (g.S.obs[o.id].hp > 0) solid.push(o);
+  const r = L.P.cr.rad;
+  for (const c of cs_) for (const b of solid) {
+    const cx = L.clamp(c.x, b.x0, b.x1), cy = L.clamp(c.y, b.y0, b.y1), dx = c.x - cx, dy = c.y - cy, d = Math.hypot(dx, dy);
+    if (d >= r) continue;
+    if (d < 1e-6) { const o = [[c.x - b.x0, -1, 0], [b.x1 - c.x, 1, 0], [c.y - b.y0, 0, -1], [b.y1 - c.y, 0, 1]].sort((p, q) => p[0] - q[0])[0]; c.x += o[1] * (o[0] + r); c.y += o[2] * (o[0] + r); }
+    else { c.x += dx / d * (r - d); c.y += dy / d * (r - d); }
+  }
+}
+
 function cloneLevel(lv) { return Object.assign({}, lv, { timeLimit: 1e9, creatures: (lv.creatures || []).map(c => Object.assign({}, c, { path: c.path && c.path.map(w => w.slice()) })) }); }
 function startChapter(i) {
   ST.ci = i; chapterStartState(i); ch = D.CH[i]; g = null; cs = { t: 0, caught: 0, hintDone: {}, rlT: {}, gazeT: 0, stage: 0, evSeen: {}, causes: {}, tipT: -99, tipSaid: {}, prog: { best: 1e9, t: 0 } };
@@ -133,6 +161,8 @@ function startChapter(i) {
   mode = "card"; cardT = 0;
 }
 let cardT = 0;
+// 12-08: from the card, go through the loading screen (loading.js) so play fades in instead of popping in after the stall
+function goChapter() { if (window.LOAD) LOAD.run(beginChapter); else beginChapter(); }
 function beginChapter() {
   if (ch.scene) { mode = "scene"; startScene(ch.scene); return; }
   let lv;
@@ -370,12 +400,12 @@ const CHS = {
     if (cs.a === 1 && cs.t - cs.aT > 1.4) { cs.a = 2; talk("m8a"); }
     if (!cs.b && (near(175, 56, 8) || (cs.evSeen.take && g.S.pl.x > mx(150)))) { cs.b = 1; talk("m8b"); }
   },
-  m9() {
+  m9(dt) {
     const S = g.S, p = S.pl;
     // the girl hops along the lane lamps that are lit, ahead of the player
     const lane = ["g0", "d1", "d2", "d3", "h0"]; let tgt = "g0";   // 12-03: three lane lamps, as many as the light cells
     for (const id of lane) { const l = g.byId[id]; if (L.lampOn(g, l) && l.x <= p.x + m(16)) tgt = id; }
-    if (!cs.road) { const l = g.byId[tgt]; cs.girl = cs.girl || { x: mx(7), y: my(77) }; cs.girl.x += (l.x - cs.girl.x) * 0.06; cs.girl.y += (l.y + m(3) - cs.girl.y) * 0.06; }
+    if (!cs.road) girlFollow(dt, p);   // 12-08: she follows the player instead of hopping to the farthest lit lane lamp (tgt)
     if (p.x < mx(90) && p.y > my(70) && p.x > mx(9) && !L.inZone(g, p.x, p.y) && simT - (cs.lavaT || -99) > 25) { cs.lavaT = simT; setFloat("소녀", ["용암 밟았다~! 아웃!", "거긴 용암이야! 빨리 불 있는 데로!", "에이, 또 밟았지?"][cs.lavaN = ((cs.lavaN || 0) + 1) % 3], 3); }
     if (!cs.road && (L.lampOn(g, g.byId.r4) || p.x > mx(236))) { cs.road = 1; cs.girl = { x: mx(232), y: my(9) }; talk("m9b"); }
   },
@@ -495,7 +525,7 @@ addEventListener("keydown", e => {
   if (k === "escape") toggleMenu();
   if (k === "`") window.__story.dbgToggle();
   if (mode === "title" && (k === " " || k === "enter")) titleNext();
-  else if (mode === "card" && (k === " " || k === "enter") && cardT > 0.4) beginChapter();
+  else if (mode === "card" && (k === " " || k === "enter") && cardT > 0.4) goChapter();
   else if (dlg) {
     const it = dlg.items[dlg.i];
     if (it && it.choice && "123".includes(k)) choose(+k - 1);
@@ -511,7 +541,7 @@ cv.addEventListener("mousemove", e => { mouse.x = e.offsetX; mouse.y = e.offsetY
 function grab() { if (!locked() && cv.requestPointerLock) { try { const r = cv.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (er) {} } }
 function release() { if (locked()) document.exitPointerLock(); }
 addEventListener("mouseup", e => { if (e.button === 0) dragLook = false; });
-cv.addEventListener("mousedown", e => { if (mode === "play" && !dlg && !menuOpen && !locked() && e.button === 0) { dragLook = true; grab(); return; } if (e.button === 0) { mouse.l = true; if (dlg && !dlg.items[dlg.i].choice && !dlg.items[dlg.i].choice13) advance(); else if (mode === "title") titleNext(); else if (mode === "card" && cardT > 0.4) beginChapter(); } if (e.button === 2) { mouse.r = true; pressed.rclick = true; } });
+cv.addEventListener("mousedown", e => { if (mode === "play" && !dlg && !menuOpen && !locked() && e.button === 0) { dragLook = true; grab(); return; } if (e.button === 0) { mouse.l = true; if (dlg && !dlg.items[dlg.i].choice && !dlg.items[dlg.i].choice13) advance(); else if (mode === "title") titleNext(); else if (mode === "card" && cardT > 0.4) goChapter(); } if (e.button === 2) { mouse.r = true; pressed.rclick = true; } });
 cv.addEventListener("mouseup", e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
 cv.addEventListener("contextmenu", e => e.preventDefault());
 $("dlg").addEventListener("click", e => { const b = e.target.closest("[data-c]"); if (b) { const n = +b.dataset.c; if (dlg.items[dlg.i].choice13) choose13(n); else choose(n); } else advance(); });
@@ -538,14 +568,14 @@ function frame(now) {
   if (!dlg && floats.some(f => f.keys)) floats = floats.filter(f => !(f.keys && f.keys.some(k => pressed[k])));
   cv.width = innerWidth; cv.height = innerHeight; dk.width = cv.width; dk.height = cv.height;
   if (mode === "card") cardT += dt;
-  if (mode === "play" && !dlg && !menuOpen) {
+  if (mode === "play" && !dlg && !menuOpen && !(window.LOAD && LOAD.busy)) {
     V3.turn(((keys.arrowright ? 1 : 0) - (keys.arrowleft ? 1 : 0)) * 2.4 * dt);
     if (botDrive) V3.turn(L.angDiff(g.S.pl.face, V3.yaw) * Math.min(1, dt * 2.5));
     const sub = 2 * (window.__story.speed || 1), h = dt / 2;
     for (let s = 0; s < sub; s++) {
       const inp = botDrive ? botDrive(h) : readInput();
       if (s > 0 && !botDrive) { inp.shootAt = null; }   // a human click throws once per frame; the bot decides every sub-step
-      L.step(g, inp, h); simT += h;
+      L.step(g, inp, h); simT += h; spreadShadows(g);
       const evs = g.ev.slice();
       SFX.events(g, evs);
       if (script(h, evs) === "done") break;
@@ -687,6 +717,39 @@ function draw(dt) {
   const f = L.findFocus(g); if (f && !dlg) label("E 누르고 있기: " + f.label + (f.ok ? "" : " — " + (f.why || "")), X(f.x), Y(f.y) - 22, f.ok ? "#fff" : "#999");
   for (const t of lv.tips || []) if (Math.hypot(t[0] - p.x, t[1] - p.y) < 420) label(t[2], X(t[0]), Y(t[1]), "rgba(220,225,240,0.6)");
   if (Math.hypot(G.x - p.x, G.y - p.y) < 600 && goalAllowed()) label(G.name || "앞으로", X(G.x), Y(G.y) - 20, "rgba(255,230,160,0.8)");
+}
+// 12-08 m9 "unlit ground is lava": the girl follows the player, GJ.follow short of them, but keeps to lit ground.
+// When her next step would leave her light she looks along the way for the next lit ground past the dark gap; if it is
+// within GJ.max and brings her closer she jumps there (x, y move straight, h is a parabola, ju = progress 0..1 for the
+// jump clip), else she waits at the edge. Off lit ground already (a lamp went out under her) she just walks.
+// Units are the sim's (cm). The same rule runs in anim_review.html's lava demo.
+const GJ = { follow: 150, near: 50, walk: 190, run: 400, far: 500, max: 380, minGain: 40, inset: 25, prep: 0.12, h: 45 };
+function girlFollow(dt, p) {
+  const gl = cs.girl = cs.girl || { x: mx(7), y: my(77), h: 0 };
+  if (gl.jump) {
+    const j = gl.jump; j.t += dt; const u = Math.max(0, Math.min(1, (j.t - GJ.prep) / j.dur));
+    gl.x = j.x0 + (j.x1 - j.x0) * u; gl.y = j.y0 + (j.y1 - j.y0) * u; gl.h = 4 * j.top * u * (1 - u);
+    gl.ju = Math.min(1, j.t / (j.dur + GJ.prep));
+    if (j.t >= j.dur + GJ.prep + 0.1) { gl.jump = null; gl.h = 0; gl.ju = null; }
+    return;
+  }
+  const dx = gl.x - p.x, dy = gl.y - p.y, d = Math.hypot(dx, dy) || 1;
+  const tx = p.x + dx / d * GJ.follow, ty = p.y + dy / d * GJ.follow, gx = tx - gl.x, gy = ty - gl.y, gd = Math.hypot(gx, gy);
+  gl.wait = false;
+  if (gd < GJ.near) return;
+  const ux = gx / gd, uy = gy / gd, step = Math.min(gd, (d > GJ.far ? GJ.run : GJ.walk) * dt);
+  const nx = gl.x + ux * step, ny = gl.y + uy * step;
+  if (!L.inZone(g, gl.x, gl.y) || L.inZone(g, nx, ny)) { gl.x = nx; gl.y = ny; return; }
+  let gap = false;
+  for (let s = 10; s <= GJ.max; s += 10) {
+    const lx = gl.x + ux * s, ly = gl.y + uy * s;
+    if (!L.inZone(g, lx, ly)) { gap = true; continue; }
+    if (gap && L.inZone(g, lx, ly, -GJ.inset)) {
+      if (Math.hypot(tx - lx, ty - ly) < gd - GJ.minGain) gl.jump = { x0: gl.x, y0: gl.y, x1: lx, y1: ly, t: 0, dur: 0.4 + s / 1000, top: GJ.h + s * 0.06 };
+      break;
+    }
+  }
+  if (!gl.jump) gl.wait = true;   // no lit ground within a jump: she waits at the edge (view3d waves the player over)
 }
 function girlPos() {
   if (!ch || !ch.girl || ch.id === "m11") return null;
@@ -953,5 +1016,10 @@ Object.assign(window.__story, {
 });
 $("dbgBtn").onclick = () => window.__story.dbgToggle();
 window.__story.cont = () => { $("resume").hidden = true; startChapter(ST.ci); };
+{ // ?ch=<chapter id | level id> opens that chapter's card (the level editor's "게임에서 열기")
+  const q = new URLSearchParams(location.search).get("ch");
+  const i = q ? D.CH.findIndex(c => c.id === q || c.lab === q || (c.level && c.level.id === q)) : -1;
+  if (i >= 0) window.__story.jump(i);
+}
 requestAnimationFrame(frame);
 })();

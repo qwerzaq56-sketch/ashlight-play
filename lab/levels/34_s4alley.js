@@ -20,7 +20,15 @@
     for (let i = 0; i < br.length - 1; i++) { const a = br[i], b = br[i + 1]; let k = 1; for (const p of pass) if (p[0] <= a && p[1] >= b) k = Math.max(k, p[2]); seg.push([a, b, acc, k]); acc += (b - a) * k; }
     return v => { for (const [a, b, s, k] of seg) if (v <= b) return Math.round(s + (v - a) * (v < a ? 1 : k)); return Math.round(acc + v - size); };
   }
-  root.WIDEN = function (lv) {
+  // Level editor (story/tools/leveleditor.html): story/level_edits.js sets LEVEL_EDITS[id] = { walls, lamps, ... } in plan
+  // coordinates (before WIDEN, metres x 30); each field listed there replaces the one written below. The editor sets
+  // LEVEL_RAW / LEVEL_RAW0 to read the plan layouts back (with and without the edits).
+  const planCopy = lv => JSON.parse(JSON.stringify(Object.assign({}, lv, { plans: undefined })));
+  root.WIDEN = function (lv, keepR) {   // keepR: lamp / charger radii stay as written (the story walk maps)
+    if (root.LEVEL_RAW0 && lv.id) root.LEVEL_RAW0[lv.id] = planCopy(lv);
+    const E = root.LEVEL_EDITS && lv.id && root.LEVEL_EDITS[lv.id];
+    if (E) for (const k of Object.keys(E)) lv[k] = JSON.parse(JSON.stringify(E[k]));
+    if (root.LEVEL_RAW && lv.id) root.LEVEL_RAW[lv.id] = planCopy(lv);
     const W = lv.size[0], H = lv.size[1], ws = lv.walls || [], far = 1e9;
     const X = axis(ws.map(w => [w[0], w[2], w[1], w[3]]).concat([[-1, 0, -far, far], [W, W + 1, -far, far]]), W);
     const Y = axis(ws.map(w => [w[1], w[3], w[0], w[2]]).concat([[-1, 0, -far, far], [H, H + 1, -far, far]]), H);
@@ -30,7 +38,7 @@
     const box = b => { if (b && once(b)) { b[0] = X(b[0]); b[1] = Y(b[1]); b[2] = X(b[2]); b[3] = Y(b[3]); } };
     // lamp (and charger) radii grow with the passage they stand in, so a lamp still lights the same share of the wider road
     const slope = (f, v) => (f(v + 15) - f(v - 15)) / 30;
-    for (const k of ["lamps", "chargers"]) for (const o of lv[k] || []) if (o && typeof o.r === "number" && typeof o.x === "number") o.r = Math.round(o.r * Math.max(1, slope(X, o.x), slope(Y, o.y)));
+    if (!keepR) for (const k of ["lamps", "chargers"]) for (const o of lv[k] || []) if (o && typeof o.r === "number" && typeof o.x === "number") o.r = Math.round(o.r * Math.max(1, slope(X, o.x), slope(Y, o.y)));
     ws.forEach(box); lv.size = [X(W), Y(H)]; pt(lv.start); pt(lv.goal);
     // parked cars ([.., "wall", 145, "car", side]): after the remap they get a real car's footprint (410 x 165 cm) along their long axis,
     // centred across, or kept flush with the wall they touch (side -1: the far edge stays, +1: the near edge stays)

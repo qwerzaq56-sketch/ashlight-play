@@ -104,6 +104,11 @@ const MODELS = { kid: { url: "models/child_walk.json", h: 1.25, clip: "ArmatureA
                         // ground speed (m/s) at which each run clip plays at 1x: the planted foot's backward speed, measured in the
                         // page (median over the stance). "run" is Mixamo Running = "Running With Intention" (#11 in the 11-27 picks).
                         runNat: { run: 2.41, run_slow: 1.66, run_medium: 2.45, run_look: 1.54 } },
+                 // the lit girl (12-04): her Tripo mesh, rigged in Tripo studio (Mixamo names, renamed to UE names by
+                 // gen/art/girl/rig/mixamo_to_ue.py), with the same Mixamo walk / idle / run retargeted onto it (make_tripo.ps1).
+                 // Her file faces +z (turned in place below).
+                 girl: { url: "models/girl_walk.glb?v=1204t1", h: 1.4, meshH: true, clip: "ArmatureAction", nat: 1.3, turn: Math.PI / 2,
+                         extra: { idle: "models/girl_idle_anim.json?v=1204t1", run: "models/girl_run_anim.json?v=1204t1" }, runNat: { run: 2.45 } },
                  // layers: clips in the same file that move only their own bones (tongue_*, tentacle_*); they loop on top of the
                  // walk all the time, so the tongue and tentacles keep moving while the shadow stands
                  // skirt: the robe below the waist follows a simulated cloth net instead of the leg bones (see SK below)
@@ -116,7 +121,30 @@ for (const k in MODELS) for (const [name, url] of Object.entries(MODELS[k].extra
   }).catch(e => console.warn("clip", url, e));
 if (THREE.GLTFLoader && THREE.SkeletonUtils) {
   const ld = new THREE.GLTFLoader();
-  for (const k in MODELS) ld.load(MODELS[k].url, gl => { const b = new THREE.Box3().setFromObject(gl.scene); GLB[k] = { gl, s: MODELS[k].h / (b.max.y - b.min.y) }; }, undefined, e => console.warn("model", k, e));
+  // MODELS[k].meshH: size from the skinned mesh's own vertices (y up, as the bones draw it) instead of the scene box;
+  // the girl's Tripo file has its mesh node turned a quarter, which the bones undo but the box does not
+  const height = (k, gl) => { if (!MODELS[k].meshH) { const b = new THREE.Box3().setFromObject(gl.scene); return b.max.y - b.min.y; }
+    let m = null; gl.scene.traverse(o => { if (o.isSkinnedMesh && !m) m = o; }); m.geometry.computeBoundingBox(); return m.geometry.boundingBox.max.y - m.geometry.boundingBox.min.y; };
+  for (const k in MODELS) ld.load(MODELS[k].url, gl => { GLB[k] = { gl, s: MODELS[k].h / height(k, gl) }; }, undefined, e => console.warn("model", k, e));
+}
+// the lit girl (12-03): MODELS.girl on the child's bones in place of kid()'s cylinder; until it loads the cylinder stays.
+// kid()'s glowing glass bulb and filament are fitted over the mesh's painted head (measured once, in the rest pose:
+// the round part above 82% of her height) and then ride on the head bone.
+function dressGirl(grp) {
+  const u = grp.userData; if (u.rig || !GLB.girl) return;
+  const r = u.rig = rigOf("girl"); if (!r) return;
+  r.wrap.rotation.y = MODELS.girl.turn; grp.add(r.wrap); u.body.forEach(o => { o.visible = false; });
+  grp.updateMatrixWorld(true);
+  let mesh = null; r.obj.traverse(o => { if (o.isSkinnedMesh && !mesh) mesh = o; });
+  const p = mesh.geometry.attributes.position, lo = [9, 9, 9], hi = [-9, -9, -9];
+  let top = -9; for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > top * 0.82) { const v = [p.getX(i), p.getY(i), p.getZ(i)]; for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], v[k]); hi[k] = Math.max(hi[k], v[k]); } }
+  // the bones draw the vertices as if they sat straight in the model's own space (the mesh node's quarter turn is undone)
+  const rr = Math.max(hi[0] - lo[0], hi[2] - lo[2]) / 2, c = r.obj.localToWorld(new THREE.Vector3((lo[0] + hi[0]) / 2, hi[1] - rr, (lo[2] + hi[2]) / 2));
+  const rw = rr * new THREE.Vector3().setFromMatrixScale(r.obj.matrixWorld).x;
+  u.bulb.scale.setScalar(rw * 1.08 / 0.2); u.bulb.position.copy(grp.worldToLocal(c.clone()));
+  u.fil.position.copy(u.bulb.position); u.fil.position.y -= rw * 0.15;
+  for (const o of [u.bulb, u.fil]) { o.material.fog = false; o.material.needsUpdate = true; r.head.attach(o); }   // her lit bulb reads through the street fog, like a lamp
 }
 function rigOf(k) {
   const M = GLB[k]; if (!M) return null;
@@ -421,6 +449,16 @@ function stepRig(r, grp, dt, running, mood) {
   r.mixer.update(dt);
   if (r.k === "kid") feet(r, grp, dt, moving && a.timeScale > 0, isRun(r.cur));
 }
+// 12-08 a jump scrubbed by its progress u (0..1, from the crouch to the landing): MODELS[k].jumpWin is the part of
+// the jump clip (seconds) that u maps onto. Until the clip loads, the run clip frozen mid-stride stands in.
+function jumpRig(r, u, dt) {
+  const cl = CLIPS[r.k] || {}; for (const n in cl) if (!r.acts[n]) r.acts[n] = r.mixer.clipAction(cl[n]);
+  const want = r.acts.jump ? "jump" : r.acts.run ? "run" : "walk";
+  if (want !== r.cur) { const a = r.acts[want]; a.reset(); a.play(); r.acts[r.cur].crossFadeTo(a, 0.08, false); r.cur = want; }
+  const a = r.acts[want], d = a.getClip().duration, w = MODELS[r.k].jumpWin || [0, d];
+  a.timeScale = 0; a.time = want === "jump" ? w[0] + (w[1] - w[0]) * u : d * 0.3;
+  r.mixer.update(dt); r.last = null;
+}
 // footfalls from the animation itself: each foot's height above the ground; when it comes down into the lowest
 // quarter of its swing it is a footfall, and it must rise past the middle again before the next one counts.
 const FOOTP = new THREE.Vector3();
@@ -724,7 +762,16 @@ function sync(api, dt) {
   // NPCs
   const gp = api.girlPos();
   O.girl.visible = O.girlLabel.visible = !!gp; O.girlLight.intensity = gp ? 1.5 : 0;
-  if (gp) { O.girl.position.copy(V(gp.x, gp.y, 0)); O.girl.rotation.y = -Math.atan2(p.y - gp.y, p.x - gp.x); O.girlLight.position.copy(V(gp.x, gp.y, 160)); O.girlLabel.position.copy(V(gp.x, gp.y, 160)); }
+  if (gp) {
+    // she faces where she walks, and the player while she stands; idle / walk / run follow her ground speed
+    const gu = O.girl.userData, lp = gu.lastGp || gp, mv = Math.hypot(gp.x - lp.x, gp.y - lp.y), gsp = mv / 100 / Math.max(fdt, 1e-3);
+    gu.lastGp = { x: gp.x, y: gp.y }; dressGirl(O.girl);
+    O.girl.position.copy(V(gp.x, gp.y, gp.h || 0));
+    O.girl.rotation.y = mv > 0.5 ? -Math.atan2(gp.y - lp.y, gp.x - lp.x) : -Math.atan2(p.y - gp.y, p.x - gp.x);
+    // 12-08: mid-jump (gp.ju, story.js girlFollow) the jump clip is scrubbed by the jump's progress; waiting at the
+    // edge of her light she waves the player over
+    if (gu.rig) { if (gp.ju != null) jumpRig(gu.rig, gp.ju, fdt); else stepRig(gu.rig, O.girl, fdt, gsp > 1.9 ? "run" : false, gp.wait ? "wave" : null); }
+    O.girlLight.position.copy(V(gp.x, gp.y, 160)); O.girlLabel.position.copy(V(gp.x, gp.y, 160)); }
   const cp = api.camPos();
   O.cam.visible = O.camLabel.visible = !!cp;
   if (cp) { O.cam.position.copy(V(cp.x, cp.y, 280)); O.cam.lookAt(V(p.x, p.y, 120)); O.camLabel.position.copy(V(cp.x, cp.y, 330)); O.camLed.material.color.setHex(Math.sin(performance.now() / 260) > 0 ? 0xff3030 : 0x601010); }
@@ -787,7 +834,10 @@ function render() {
 window.V3 = {
   build, sync, render, aim, dispose,
   get yaw() { return yaw; }, set yaw(v) { yaw = v; },
-  look(dx, dy) { yaw += dx * 0.0028; pitch = L.clamp(pitch + dy * 0.0022, 0.05, 1.1); },
+  // 12-08: was 0.0028 / 0.0022 (too fast). sens multiplies both; V3.sens = x in the console (localStorage "ashlight.sens" sets the start value).
+  // Pointer-lock can report a huge jump on one event, so a single step is clamped.
+  sens: +(localStorage.getItem("ashlight.sens") || 1),
+  look(dx, dy) { const k = this.sens, c = v => L.clamp(v, -120, 120); yaw += c(dx) * 0.0012 * k; pitch = L.clamp(pitch + c(dy) * 0.001 * k, 0.05, 1.1); },
   turn(v) { yaw += v; },
   dbgO() { return O; },
   get cam() { return camera; }, get scene() { return scene; }, get renderer() { return renderer; },   // for leveledit.js (12-03)

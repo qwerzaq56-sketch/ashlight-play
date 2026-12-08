@@ -184,6 +184,20 @@ function syncGlass(grp) {
   const u = grp.userData; if (!u.glassU) return;
   grp.updateMatrixWorld(true); u.glassU.uGC.value.copy(grp.localToWorld(u.gLocal.clone()));
 }
+// 12-08: ground props must not sit in a wall, a car, a curb or another ground prop. dress() fills OB (game cm); prop()
+// tests the scaled footprint and slides the prop out along its facing up to 80 cm, else hides it. Flat road pieces are
+// only hidden. Wall fittings, edited and editor-added props are left alone.
+let OB = null;
+const GROUND = new Set(["basin", "pot1", "pot2", "pot3", "aircon", "pole"]), FLAT = new Set(["manhole", "patch"]);
+function clearSpot(k, x, y, z, fx, fy, ex, ey) {
+  if (!OB || OB.gen !== GEN || !(GROUND.has(k) || FLAT.has(k)) || (z || 0) > 5) return [x, y];
+  const hit = (px, py) => OB.rects.some(r => px + ex > r[0] && px - ex < r[2] && py + ey > r[1] && py - ey < r[3]) ||
+    (OB.curbs || []).some(([cx, cy, nx]) => { const hx = nx ? 9.5 : 50, hy = nx ? 50 : 9.5; return Math.abs(px - cx) < ex + hx && Math.abs(py - cy) < ey + hy; }) ||
+    OB.put.some(([qx, qy, qex, qey]) => Math.abs(px - qx) < ex + qex && Math.abs(py - qy) < ey + qey);
+  const n = Math.hypot(fx, fy) || 1, dx = fx / n, dy = fy / n;
+  for (let d = 0; d <= (FLAT.has(k) ? 0 : 80); d += 4) { const px = x + dx * d, py = y + dy * d; if (!hit(px, py)) { if (GROUND.has(k)) OB.put.push([px, py, ex, ey]); return [px, py]; } }
+  return null;
+}
 // a scaled copy of prop k standing on the ground, its front (+z in the file) turned to face (fx, fy) in game axes.
 // o: { h | len | fit: [sx, sy, sz] metres }, cb(group) after it is placed; fb() if the file never loads
 function prop(add, V, k, x, y, z, fx, fy, o, cb, fb) {
@@ -198,7 +212,13 @@ function prop(add, V, k, x, y, z, fx, fy, o, cb, fb) {
     if (o.fit) grp.scale.set(o.fit[0] / sz.x, o.fit[1] / sz.y, o.fit[2] / sz.z);
     else { const h = o.h || P.h, len = o.len || P.len, k2 = o.sc || (h ? h / sz.y : len ? len / Math.max(sz.x, sz.z) : P.sc || 1); grp.scale.setScalar(k2 * (o.s || 1)); }
     grp.rotation.y = Math.atan2(fx, fy) + (o.rot || 0);
-    grp.position.copy(V(x, y, z || 0)); add(grp); STATS[k] = (STATS[k] || 0) + 1; if (cb) cb(grp);
+    let px = x, py = y, off = false;
+    if (!o.added && !o.edit && !o.id && !(chapEd().set || {})[id]) {
+      const a = grp.rotation.y, hx = sz.x * grp.scale.x * 50, hz = sz.z * grp.scale.z * 50, s = Math.abs(Math.sin(a)), c2 = Math.abs(Math.cos(a));
+      const spot = clearSpot(k, x, y, z, fx, fy, s * hz + c2 * hx, c2 * hz + s * hx);
+      if (spot) [px, py] = spot; else off = true;
+    }
+    grp.position.copy(V(px, py, z || 0)); grp.visible = !off; add(grp); STATS[k] = (STATS[k] || 0) + 1; if (cb) cb(grp);
     grp.userData.base = { pos: grp.position.toArray(), rot: [grp.rotation.x, grp.rotation.y, grp.rotation.z], scl: grp.scale.toArray() };
     REG.push({ id, k, grp, added: !!o.added, ai: o.ai });
     const e = o.edit || (chapEd().set || {})[id]; if (e) applyEdit(grp, e);
@@ -210,6 +230,7 @@ function dress(o) {
   GEN++; CHAP = o.chap || ""; CNT = {}; REG.length = 0; PR = Object.assign({}, PARAM_DEF, ED.param || {});
   const SEED = (PR.seed | 0) * 2654435761;
   const { add, V, walls, winLit } = o;
+  OB = { gen: GEN, rects: walls.filter(w => w.kind === "wall").map(w => [w.x0, w.y0, w.x1, w.y1]), curbs: null, put: [] };
   const box = (x0, y0, x1, y1, z0, z1, mat) => { const m = new T.Mesh(new T.BoxGeometry(Math.max(1, x1 - x0) / 100, Math.max(1, z1 - z0) / 100, Math.max(1, y1 - y0) / 100), mat); m.position.copy(V((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)); return add(m); };
   const P = (k, x, y, z, fx, fy, op, cb, fb) => prop(add, V, k, x, y, z, fx, fy, op, cb, fb);
   const solid = (x, y) => walls.some(w => x > w.x0 && x < w.x1 && y > w.y0 && y < w.y1);
@@ -225,7 +246,8 @@ function dress(o) {
     if (w.car) car(w, r);
     else if (t >= 240 && L >= 240) house(w, r);
     else if (L >= 240) yardWall(w.x0, w.y0, w.x1, w.y1, w.h || 210, r, true);
-    else if (L / t >= 1.7 && L >= 90) car(w, r);
+    // (12-08) no more "long small block = car": those were short wall ends and underpass posts, drawn as toy-sized cars.
+    // Only blocks the level marks as car are cars.
     else uvWorld(box(w.x0, w.y0, w.x1, w.y1, 0, 300, wallMat(0x8d8d86, "stucco")), 2.4, 0, 3);
   }
   function yardWall(x0, y0, x1, y1, h, r, gate, brickAs) {
@@ -373,6 +395,7 @@ function dress(o) {
       add(im); STATS[k] = (STATS[k] || 0) + list.length; };
     if (GL[PROP[k].f] !== undefined) go(); else WAIT.push({ f: PROP[k].f, fn: go, gen: GEN });
   };
+  OB.curbs = curbs;
   // the curb file is 1 m long along x, its face toward +z: turn it to run along the wall, face out to the street
   inst("curb", curbs, 1.0, ([x, y, nx, ny]) => [x, y, 0, Math.atan2(nx, ny)]);
   const road = [];
