@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>괴물 피격 · 사망 이펙트 시험</title>
+<meta name="claude:search" content="어두운 폭풍 하늘 아래 후드 쓴 그림자 괴물이 서 있는 3D 이펙트 시험 페이지입니다. 피격 버튼이나 괴물을 누르면 맞은 자리가 보랏빛 가장자리로 뜯겨 검은 조각과 연기로 흩날리고, 사망 버튼을 누르면 몸 전체가 한쪽부터 부스러져 바람에 쓸려 갑니다. 느린 재생과 빛번짐을 켜고 끌 수 있습니다.">
+<style>
+  html, body { margin: 0; height: 100%; background: #111015; color: #ddd6ee; font: 14px/1.4 system-ui, "Malgun Gothic", sans-serif; overflow: hidden; }
+  canvas { display: block; touch-action: none; }
+  #top { position: fixed; left: 12px; top: 10px; right: 12px; pointer-events: none; text-shadow: 0 1px 3px #000; }
+  #top b { font-size: 16px; color: #efe8ff; }
+  #top div { opacity: 0.75; font-size: 12.5px; margin-top: 2px; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(#0000, #0b0a0fdd 40%); }
+  button { font: inherit; font-size: 15px; padding: 10px 16px; border-radius: 10px; border: 1px solid #5d4a86; background: #231d33; color: #efe8ff; min-width: 76px; }
+  button.main { background: #5b36a8; border-color: #8b6ad6; }
+  button.on { background: #3a2d58; border-color: #b49cf0; }
+  button:active { transform: translateY(1px); }
+  label.col { display: flex; align-items: center; gap: 6px; font-size: 15px; padding: 4px 10px; border-radius: 10px; border: 1px solid #5d4a86; background: #231d33; color: #efe8ff; }
+  label.col input { width: 34px; height: 30px; border: 0; padding: 0; background: none; }
+  #msg { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); font-size: 15px; opacity: 0.8; }
+</style>
+</head>
+<body>
+<div id="top"><b>괴물 피격 · 사망 이펙트 시험</b><div>괴물을 누르면 그 자리에 빛이 맞습니다 · 끌어서 돌려 보기</div></div>
+<div id="msg">괴물 모델을 불러오는 중…</div>
+<div id="bar">
+  <button class="main" id="bHit">피격</button>
+  <button class="main" id="bDie">사망</button>
+  <button id="bCombo">세 번 맞고 사망</button>
+  <button id="bReset">다시 세우기</button>
+  <button id="bSlow">느리게 ×¼</button>
+  <button id="bBloom" class="on">빛번짐</button>
+  <label class="col">연기 <input type="color" id="cSmoke"></label>
+  <label class="col">보라 기운 <input type="color" id="cEdge"></label>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/GammaCorrectionShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script src="fx_creature.js?v=1210r"></script>
+<script>
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+renderer.outputEncoding = THREE.sRGBEncoding;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+// stormy night sky: dark grey-violet with cloud blotches
+scene.background = (() => { const c = document.createElement("canvas"); c.width = 256; c.height = 256; const g = c.getContext("2d");
+  const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, "#1b1a22"); gr.addColorStop(0.55, "#2a2833"); gr.addColorStop(1, "#141318"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 70; i++) { const x = Math.random() * 256, y = 40 + Math.random() * 170, r = 12 + Math.random() * 40, q = g.createRadialGradient(x, y, 0, x, y, r);
+    q.addColorStop(0, `rgba(${90 + Math.random() * 30},${85 + Math.random() * 20},${105 + Math.random() * 30},0.10)`); q.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = q; g.fillRect(0, 0, 256, 256); }
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; })();
+scene.fog = new THREE.FogExp2(0x0b0a0e, 0.05);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 200);
+camera.position.set(1.4, 1.5, 5.9);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.25, 0); controls.enableDamping = true; controls.maxPolarAngle = 1.62; controls.minDistance = 2; controls.maxDistance = 14; controls.update();
+
+scene.add(new THREE.HemisphereLight(0x8c88a6, 0x141118, 0.55));
+const moon = new THREE.DirectionalLight(0xb9b6d8, 0.55); moon.position.set(3, 6, 4); scene.add(moon);
+const rim = new THREE.DirectionalLight(0x8a5cd6, 0.9); rim.position.set(-2, 3, -5); scene.add(rim);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(30, 48), new THREE.MeshLambertMaterial({ color: 0x08070a }));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+
+// the beam's source: the child's lamp, standing off to the left (a small glow so you can see where the light comes from)
+const SRC = new THREE.Vector3(-4.2, 1.05, 2.6);
+const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"), q = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  q.addColorStop(0, "#fff"); q.addColorStop(0.25, "rgba(255,236,200,0.8)"); q.addColorStop(1, "rgba(255,200,120,0)"); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })(),
+  blending: THREE.AdditiveBlending, depthWrite: false }));
+lamp.position.copy(SRC); lamp.scale.set(0.5, 0.5, 1); scene.add(lamp);
+const lampLight = new THREE.PointLight(0xffe2b8, 0.8, 6, 1.5); lampLight.position.copy(SRC); scene.add(lampLight);
+
+// bloom
+const composer = new THREE.EffectComposer(renderer);
+composer.addPass(new THREE.RenderPass(scene, camera));
+const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.95, 0.55, 0.72); composer.addPass(bloom);
+composer.addPass(new THREE.ShaderPass(THREE.GammaCorrectionShader));
+let useBloom = true;
+
+FXC.init(scene);
+let cr = null, mixer = null, acts = [], eyes = [], H = 2.3, slow = 1;
+const KEEP = ["tongue_", "tentacle_"];
+new THREE.GLTFLoader().load("models/creature_walk.json", gl => {
+  document.getElementById("msg").remove();
+  const obj = gl.scene, box = new THREE.Box3().setFromObject(obj), s = H / (box.max.y - box.min.y);
+  obj.scale.setScalar(s); obj.position.y = -box.min.y * s;
+  obj.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material.map) o.material.map.encoding = THREE.sRGBEncoding; } });
+  cr = new THREE.Group(); cr.add(obj); cr.rotation.y = -0.35; scene.add(cr);
+  // walk on the spot, slowly, with the tongue and tentacles on their own clips (as the proto does)
+  mixer = new THREE.AnimationMixer(obj);
+  const walk = gl.animations.find(c => c.name === "walk") || gl.animations[0];
+  const base = new THREE.AnimationClip("w", walk.duration, walk.tracks.filter(t => !KEEP.some(p => t.name.startsWith(p)) && !/\.position$/.test(t.name) || /pelvis|hips|root/i.test(t.name) && false));
+  acts.push(mixer.clipAction(base)); acts[0].timeScale = 0.45;
+  for (const [n, p] of [["tongue", "tongue_"], ["tentacle", "tentacle_"]]) { const c = gl.animations.find(c => c.name === n); if (c) { const a = mixer.clipAction(new THREE.AnimationClip(n, c.duration, c.tracks.filter(t => t.name.startsWith(p)))); a.timeScale = 0.8; acts.push(a); } }
+  acts.forEach(a => a.play());
+  FXC.attach(cr);
+}, undefined, e => { document.getElementById("msg").textContent = "모델을 못 불러왔습니다: " + e.message; });
+
+// where the beam lands: the body point closest to a ray (skinned vertices, every 3rd), first along the ray
+function aim(ro, rd) {
+  let best = null, bt = Infinity; const v = new THREE.Vector3();
+  cr.updateMatrixWorld(true);
+  cr.traverse(m => { if (!m.isSkinnedMesh || m.userData.fxSkip) return; const n = m.geometry.attributes.position.count;
+    for (let i = 0; i < n; i += 3) { m.boneTransform(i, v); v.applyMatrix4(m.matrixWorld); const t = v.clone().sub(ro).dot(rd); if (t < 0) continue;
+      const d = v.clone().sub(ro).addScaledVector(rd, -t).length(); if (d < 0.06 && t < bt) { bt = t; best = v.clone(); } } });
+  return best;
+}
+function chest() { const c = new THREE.Vector3(0, H * 0.6, 0).applyMatrix4(cr.matrixWorld.clone().setPosition(cr.position.x, 0, cr.position.z));
+  const rd = c.clone().sub(SRC).normalize(); return aim(SRC, rd) || c; }
+function shoot(P, kill) {
+  if (!cr || !P) return;
+  const D = P.clone().sub(SRC).normalize();
+  if (kill) { FXC.die(cr, P, D, { src: SRC }); acts.forEach(a => a.timeScale *= 0.2); eyes.forEach(e => e.userData.flare = 0); }
+  else { FXC.hit(cr, P, D, { src: SRC }); eyes.forEach(e => e.userData.flare = 0); }
+}
+const $ = id => document.getElementById(id);
+for (const [id, name] of [["cSmoke", "smoke"], ["cEdge", "edge"]]) { const el = $(id); el.value = FXC.getColor(name); el.oninput = () => FXC.setColor(name, el.value); }
+$("bHit").onclick = () => cr && !FXC.isDead(cr) && shoot(chest().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.5)), false);
+$("bDie").onclick = () => cr && !FXC.isDead(cr) && shoot(chest(), true);
+let combo = null;
+$("bCombo").onclick = () => { if (!cr) return; reset(); combo = { t: 0, n: 0 }; };
+function reset() { if (!cr) return; FXC.reset(cr); acts.forEach((a, i) => { a.timeScale = i ? 0.8 : 0.45; }); eyes.forEach(e => { e.visible = true; e.userData.flare = undefined; }); }
+$("bReset").onclick = () => { combo = null; reset(); };
+$("bSlow").onclick = e => { slow = slow === 1 ? 0.25 : 1; e.target.classList.toggle("on", slow !== 1); };
+$("bBloom").onclick = e => { useBloom = !useBloom; e.target.classList.toggle("on", useBloom); };
+
+// tap on the creature: the beam lands where you tapped (a drag turns the view instead)
+let down = null; const ray = new THREE.Raycaster();
+renderer.domElement.addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+renderer.domElement.addEventListener("pointerup", e => {
+  if (!down || !cr || FXC.isDead(cr)) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t; down = null;
+  if (moved > 8 || dt > 400) return;
+  ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1), camera);
+  const P = aim(ray.ray.origin, ray.ray.direction); if (P) shoot(P, false);
+});
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
+
+const clock = new THREE.Clock(), camOff = new THREE.Vector3();
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 0.05) * slow;
+  if (mixer) mixer.update(dt * (cr ? FXC.animK(cr) : 1));
+  if (combo) { combo.t += dt; if (combo.n < 3 && combo.t > 0.15 + combo.n * 0.75) { combo.n++; shoot(chest().add(new THREE.Vector3((Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.4, 0)), combo.n === 3); } if (combo.n === 3) combo = null; }
+  // eyes flare on a hit and go out as the body breaks
+  for (const e of eyes) { const f = e.userData.flare; if (f === undefined) { e.scale.set(0.16, 0.16, 1); continue; }
+    const u = e.userData.flare = f + dt, dead = cr && FXC.isDead(cr), k = 1 + 1.6 * Math.exp(-u * 6); e.scale.set(0.16 * k, 0.16 * k, 1);
+    if (dead && u > 0.45) e.visible = false; }
+  FXC.update(dt, camera);
+  if (cr) { const tx = cr.position.x, tz = cr.position.z, k = Math.min(1, dt * 2.5), mx = (tx - controls.target.x) * k, mz = (tz - controls.target.z) * k;   // keep the creature in frame as it is knocked about
+    controls.target.x += mx; controls.target.z += mz; camera.position.x += mx; camera.position.z += mz; }
+  controls.update();
+  camera.position.sub(camOff); camOff.set((Math.random() - 0.5), (Math.random() - 0.5), (Math.random() - 0.5)).multiplyScalar(FXC.shake * 2); camera.position.add(camOff);
+  lamp.material.opacity = 0.85 + 0.15 * Math.sin(performance.now() * 0.02);
+  if (useBloom) composer.render(); else renderer.render(scene, camera);
+}
+frame();
+window.__fx = { get cr() { return cr; }, shoot, chest, reset, scene, camera };
+</script>
+</body>
+</html>

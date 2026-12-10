@@ -409,12 +409,24 @@ function lookAround(r, dt, mode) {
 const DIE = { burn: 1.4, dur: 3.4, n: 900 };
 function dieStep(o, dt, sc) {
   const d = o.die, r = o.rig, mesh = r && r.sk && r.sk.mesh; if (!mesh) return;
+  if (d.fx) { d.t += dt; if (d.cast === undefined) d.cast = mesh.castShadow; mesh.castShadow = d.cast && d.t < 1.0; return; }   // fx_creature breaks it up instead
   if (!d.ash && d.t < DIE.dur) d.ash = ashBurst(mesh, sc);
   d.t += dt; r.sk.U.uDie.value = Math.min(1, 0.02 + d.t / DIE.burn);
   if (d.cast === undefined) d.cast = mesh.castShadow;
   mesh.castShadow = d.cast && r.sk.U.uDie.value < 0.5;   // the shadow pass doesn't burn: drop it once half the body is gone
   if (d.ash) { d.ash.material.uniforms.uT.value = d.t; d.ash.material.uniforms.uPx.value = renderer.domElement.height / 2;
     if (d.t > DIE.dur) { sc.remove(d.ash); d.ash.geometry.dispose(); d.ash.material.dispose(); d.ash = null; } }
+}
+// fx_creature.js (FXC): hooked onto each shadow's rig in place (its robe shader runs first), the game keeps the position
+function fxAttach(o) {
+  if (!window.FXC || o.fx) return;
+  if (!O.fxOn) { FXC.init(scene); O.fxOn = true; }
+  FXC.attach(o.rig.wrap, { inPlace: true, move: false, manual: true }); o.fx = true;
+}
+function fxShot(o, p, kill) {   // the light comes from the kid's lamp: aim at the chest, the hit lands on the near side
+  const f = o.rig.wrap.userData.fxc, eye = V(p.x, p.y, 0), top = o.grp.position.clone(); eye.y += 1.0; top.y += f.H * 0.55;
+  const D = top.clone().sub(eye).normalize(), P = top.clone().addScaledVector(D, -0.22);
+  if (kill) FXC.die(o.rig.wrap, P, D); else FXC.hit(o.rig.wrap, P, D);
 }
 function ashBurst(mesh, sc) {
   const n = DIE.n, pos = mesh.geometry.attributes.position, P = new Float32Array(n * 3), Vl = new Float32Array(n * 3), T = new Float32Array(n * 2), Cl = new Float32Array(n * 3), v = new THREE.Vector3();
@@ -810,8 +822,14 @@ function sync(api, dt) {
   const lr = api.lightR();
   S.crs.forEach((c, i) => {
     const o = O.crs[i];
-    if (c.mode === "gone" && o.mode && o.mode !== "gone" && o.rig && o.grp.visible) o.die = { t: 0, ash: null };   // killed on screen
-    if (c.mode !== "gone" && o.die) { if (o.rig && o.rig.sk) { o.rig.sk.U.uDie.value = 0; if (o.die.cast !== undefined) o.rig.sk.mesh.castShadow = o.die.cast; } o.die = null; }      // back (a rewind)
+    // c._m set = only hidden for staging (ch.9 hall), not killed: no break-up, and the fx state is cleared
+    if (c.mode === "gone" && c._m) { if (o.fx && o.mode !== "gone") FXC.reset(o.rig.wrap); }
+    else if (c.mode === "gone" && o.mode && o.mode !== "gone" && o.rig && o.grp.visible) { o.die = { t: 0, ash: null, fx: !!o.fx }; if (o.fx) fxShot(o, p, true); }   // killed on screen
+    if (o.fx && c.mode !== "gone" && o.mode === "gone" && !o.die) FXC.reset(o.rig.wrap);   // shown again: whole, still
+    if (c.mode !== "gone" && o.die) { if (o.rig && o.rig.sk) { o.rig.sk.U.uDie.value = 0; if (o.die.cast !== undefined) o.rig.sk.mesh.castShadow = o.die.cast; } if (o.fx) FXC.reset(o.rig.wrap); o.die = null; }      // back (a rewind)
+    // fx_creature: the light's push (stun) bends the body away, it ripples and leaks smoke while stunned, the smoke is drawn back in when it recovers
+    if (o.fx && c.mode === "stun" && o.mode && o.mode !== "stun" && o.grp.visible) fxShot(o, p, false);
+    if (o.fx && c.mode !== "gone") FXC.setStun(o.rig.wrap, c.mode === "stun");
     o.mode = c.mode;
     const dying = !!o.die && o.die.t < DIE.dur;
     let vis = (c.mode !== "gone" || dying) && api.showShadows();
@@ -819,17 +837,19 @@ function sync(api, dt) {
     o.grp.visible = vis; o.grp.position.copy(V(c.x, c.y, 0)); o.grp.rotation.y = -c.face;
     const col = c.mode === "chase" ? 0xff3020 : c.mode === "search" ? 0xffb040 : c.mode === "stun" ? 0x8fc8ff : 0xdfe6ff;
     for (const e of o.eyes) { e.visible = seen && (!dying || o.die.t < 0.35); e.material.color.setHex(dying ? 0xffd0a0 : col); }
-    if (!o.rig && GLB.cr) { o.rig = rigOf("cr"); if (o.rig) { o.grp.add(o.rig.wrap); o.body.forEach(m => m.visible = false); } }
+    if (!o.rig && GLB.cr) { o.rig = rigOf("cr"); if (o.rig) { o.grp.add(o.rig.wrap); o.body.forEach(m => m.visible = false); fxAttach(o); } }
     if (o.rig && vis) {
-      o.rig.mixer.timeScale = c.mode === "stun" || dying ? 0 : 1;
+      o.rig.mixer.timeScale = dying ? 0 : o.fx ? FXC.animK(o.rig.wrap) : c.mode === "stun" ? 0 : 1;
       stepRig(o.rig, o.grp, fdt, false);
       if (!dying) lookAround(o.rig, fdt, c.mode);
-      o.rig.obj.updateMatrixWorld(true); skirtStep(o.rig, c.mode === "stun" || dying ? 0 : fdt, o.grp.position.y);
+      if (o.fx) FXC.step(o.rig.wrap, fdt);
+      o.rig.obj.updateMatrixWorld(true); skirtStep(o.rig, (c.mode === "stun" && !o.fx) || dying ? 0 : fdt, o.grp.position.y);
       if (!o.eyeOn) attachEyes(o);
     } else if (!o.rig) o.grp.scale.y = c.mode === "stun" ? 0.85 : 1;
     if (o.die) dieStep(o, fdt, scene);
     if (o.rig && o.rig.sk && !vis) o.rig.sk.reset = true;   // back in sight: the robe starts at rest, not stretched from where it vanished
   });
+  if (O.fxOn) FXC.update(fdt, camera);   // fx_creature particles (flakes, smoke, embers)
   // player
   O.pl.position.copy(V(p.x, p.y, 0)); O.pl.rotation.y = -p.face;
   { const ud = O.pl.userData;
