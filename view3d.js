@@ -1149,7 +1149,7 @@ function build(game, chapter, api) {
     b.rotation.y = 0.6; b.rotation.z = 0.12; b.scale.setScalar(1.15);
     b.position.copy(V(g.lv.X(chapter.bear.x * 30), g.lv.Y(chapter.bear.y * 30), 0)); add(b); O.bear = b;
   }
-  O.bolts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), basic(0xfff1c0)); const l = new THREE.PointLight(0xffe7a8, 1.4, 4, 1.4); m.add(l); add(m); m.visible = false; return m; });
+  O.bolts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), basic(0xfff1c0)); const l = new THREE.PointLight(0xffe7a8, 0, 4, 1.4); add(l); m.userData.l = l; add(m); m.visible = false; return m; });   // 12-10 t: light kept in the scene (intensity 0 when idle) so the first throw doesn't change the light count and recompile every lit material
   O.pops = [];
   yaw = (lv.start.face || 0); pitch = 0.32; camBack = null;
 }
@@ -1282,8 +1282,10 @@ function sync(api, dt) {
   }
   if (O.bear) O.bear.visible = !api.bearTaken();
   // bolts, flash
-  O.bolts.forEach((m, i) => { const b = S.bolts[i]; m.visible = !!b; if (b) m.position.copy(V(b.x, b.y, 120)); });
-  const fl = api.flashK(); O.flash.intensity = fl.k * 6; if (fl.x !== undefined) O.flash.position.copy(V(fl.x, fl.y, 160)); O.flash.distance = (fl.r || 600) * 2 / 100;
+  O.bolts.forEach((m, i) => { const b = S.bolts[i]; m.visible = !!b; m.userData.l.intensity = b ? 1.4 : 0; if (b) { m.position.copy(V(b.x, b.y, 120)); m.userData.l.position.copy(m.position); } });
+  const fl = api.flashK(), FB = fl.kid && window.FXK && FXK.burstPoint && FXK.burstPoint();
+  if (FB) { O.flash.intensity = fl.k * 1.5; O.flash.position.copy(FB); O.flash.distance = 12; }   // the Q flash: lit from the burst in front of the hands, softer so the bulb and the burst read (12-10)
+  else { O.flash.intensity = fl.k * 6; if (fl.x !== undefined) O.flash.position.copy(V(fl.x, fl.y, 160)); O.flash.distance = (fl.r || 600) * 2 / 100; }
   // camera over the shoulder
   const c = Math.cos(yaw), s = Math.sin(yaw), want = VIEW.back;
   const now = performance.now(), cdt = Math.min(0.1, Math.max(0, (now - (camT || now)) / 1000)); camT = now;

@@ -262,7 +262,7 @@ function script(dt, evs) {
       // m7: a catch rewinds to the checkpoint and the gap shadows go back to sleep in their gaps
       if (ch.lab || ch.id === "m7") resetShadows();
     }
-    if (e.type === "hit") { cs.weakT = WEAK; setFloat("", "섬광! ...불이 꺼질 듯 약해졌다. 앞이 잘 안 보인다.", 3.5); fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.45, r: 520 }, { kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.6, boost: 3.2, lr: 1100 }); if (window.FXF) FXF.flash(p.x, p.y); if (window.FXK) FXK.flash(); }
+    if (e.type === "hit") { cs.weakT = WEAK; setFloat("", "섬광! ...불이 꺼질 듯 약해졌다. 앞이 잘 안 보인다.", 3.5); fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.45, r: 520 }, { kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.6, boost: 3.2, lr: 1100, kid: true }); if (window.FXF) FXF.flash(p.x, p.y); if (window.FXK) FXK.flash(); }
     if (e.type === "stun") { fx.push({ kind: "stun", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 90 }); if (window.FXF) FXF.stun(e.x, e.y); }
     if (e.type === "shotlamp") fx.push({ kind: "pop", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 220 });
   }
@@ -838,9 +838,11 @@ function readInput() {
   if (pressed.c && ST.unlock.hood && g.lv.allowCover) cs.hood = !cs.hood;
   inp.cover = !!cs.hood;
   // light shot: gathered in the hand first (FXK.CHARGE s), then thrown at the aim of that moment (fx_kid.js draws both)
-  if ((pressed.g || pressed.rclick) && ST.unlock.throw && g.lv.allowShoot && cs.charge == null) { cs.charge = simT; if (window.FXK) FXK.charge(); }
+  // no light left (or hiding / switched off): no gathering at all; losing it mid-gather drops the shot (12-10)
+  const canShoot = g.S.pl.cells > 0 && !g.S.pl.hide && !g.S.pl.off;
+  if ((pressed.g || pressed.rclick) && ST.unlock.throw && g.lv.allowShoot && cs.charge == null && canShoot) { cs.charge = simT; if (window.FXK) FXK.charge(); }
   if (cs.charge != null) {
-    if (simT < cs.charge || !ST.unlock.throw || !g.lv.allowShoot) cs.charge = null;
+    if (simT < cs.charge || !ST.unlock.throw || !g.lv.allowShoot || !canShoot) { cs.charge = null; if (window.FXK && FXK.cancel) FXK.cancel(); }
     else if (simT - cs.charge >= (window.FXK ? FXK.CHARGE : 0)) { inp.shootAt = aim; inp.charged = true; cs.charge = null; if (window.FXK) FXK.fire(aim); }
     else if (window.FXK) FXK.aimAt(aim);
   }
@@ -1160,7 +1162,7 @@ const API3 = {
     for (const f of fx) if (f.kind === "flash" || f.kind === "pop") {
       const k = 1 - (simT - f.t0) / f.dur; if (k <= 0) continue;
       const v = f.boost ? k * k * f.boost : f.kind === "pop" ? k * 0.5 : k;
-      if (v > b.k) b = { k: v, x: f.x, y: f.y, r: f.lr || f.r };
+      if (v > b.k) b = { k: v, x: f.x, y: f.y, r: f.lr || f.r, kid: !!f.kid };
     }
     return b;
   },

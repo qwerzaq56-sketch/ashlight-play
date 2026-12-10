@@ -82,7 +82,35 @@ function init() {
   S = { scene, map, mk, shell, cracks, ashMat, glow: mk(), ring: mk(), flare: mk(), light: new T.PointLight(CFG.col, 0, 3.5, 1.6), motes: [], free: [], ash: [], trails: new Map() };
   S.hand = orbParts();   // the orb as it forms in the hand
   scene.add(S.light);
+  makeLines(); makeLoops(); S.warm = 2;
   return true;
+}
+function makeLines() {
+  if (S.lines) return;
+  S.lines = [];
+  for (let i = 0; i < 3 * STR; i++) {
+    const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(new Float32Array(NL * 3), 3)); g.setAttribute("color", new T.BufferAttribute(new Float32Array(NL * 3), 3));
+    const l = new T.Line(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }));
+    l.frustumCulled = false; l.renderOrder = 100; l.visible = false; S.scene.add(l); S.lines.push(l);
+  }
+}
+function makeLoops() {
+  if (S.loops) return;
+  const pts = []; for (let i = 0; i <= 48; i++) { const t = i / 48 * 6.283; pts.push(new T.Vector3(Math.cos(t), Math.sin(t) * 0.55, 0)); }
+  const geo = new T.BufferGeometry().setFromPoints(pts);
+  S.loops = [0, 1].map(i => { const l = new T.Line(geo, new T.LineBasicMaterial({ color: 0xffd28a, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }));
+    l.renderOrder = 100; l.visible = false; l.rotation.set(0.6 + i * 1.3, i * 0.9, 0); S.scene.add(l); return l; });
+}
+// 12-10: build the shaders the first throw needs on the first frames instead (that throw hitched 40-80 ms x3).
+// They are drawn once, invisible, by the real render: renderer.compile() keys them for the canvas, but the game draws into
+// the bloom target, so the throw still built new ones. Next frame's step hides them again.
+function warmFrame() {
+  S.warm--;
+  if (!S.ashW) { S.ashW = new T.Sprite(S.ashMat.clone()); S.ashW.material.opacity = 0; S.scene.add(S.ashW); }   // same shader as ashMat
+  S.ashW.position.copy(HP);
+  S.lines.forEach(l => (l.visible = true));   // colours are still all zero: additive black
+  S.loops.forEach(l => { l.visible = true; l.position.copy(HP); l.material.opacity = 0; });
+  if (!S.warm) S.scene.remove(S.ashW);   // no dispose(): that would free the shared program before the real ash uses it
 }
 // one orb = core + glass + filaments + halo, drawn at p with diameter d (m); a = how far the glass has closed (0..1)
 function orbParts() { return { core: S.mk(), shell: S.mk(S.shell), crack: S.mk(S.cracks[0]), halo: S.mk(), ct: 0 }; }
@@ -249,9 +277,9 @@ function poseChain(rig, t, w, bones, pel) {
 function shotStep(rig, dt) {
   const h = st.sh, D = chainDur(); if (!D) return;
   if (!FXK.freeze) h.t += dt;
-  if (!h.fired) { if (h.t > FXK.CHARGE + 0.6) h.cancel = true; }
-  const t = h.fired || h.cancel ? h.t : Math.min(h.t, FXK.CHARGE);   // waits at the release until the sim fires
-  const end = h.cancel ? FXK.CHARGE + 0.6 + CH.fout : D;
+  if (!h.fired && !h.cancel && h.t > FXK.CHARGE + 0.6) { h.cancel = h.t; h.hold = FXK.CHARGE; }
+  const t = h.fired ? h.t : h.cancel ? h.hold : Math.min(h.t, FXK.CHARGE);   // waits at the release until the sim fires; a dropped shot holds where it was and fades
+  const end = h.cancel ? h.cancel + CH.fout : D;
   if (h.t >= end) { st.sh = null; return; }
   const w = Math.min(ease(h.t / CH.fin), h.t > end - CH.fout ? 1 - ease((h.t - end + CH.fout) / CH.fout) : 1);
   h.lw = !(rig.sp > 0.15) ? Math.min(1, (h.lw == null ? 1 : h.lw) + dt * 5) : Math.max(0, (h.lw == null ? 0 : h.lw) - dt * 5);
@@ -261,6 +289,7 @@ function shotStep(rig, dt) {
 FXK.charge = () => { st.cast = { t: 0, phase: "charge" }; if (!CFG.noPose) st.sh = { t: 0, fired: false }; };
 FXK.aimAt = aim => { st.aim = aim ? [aim[0], aim[1]] : null; };
 FXK.fire = aim => { if (st.sh) { st.sh.fired = true; st.sh.t = Math.max(st.sh.t, FXK.CHARGE); } if (aim) FXK.aimAt(aim); if (!st.cast) st.cast = { t: FXK.CHARGE, phase: "charge" }; st.cast.phase = "throw"; st.cast.ft = 0; st.cast.burst = true; };
+FXK.cancel = () => { const h = st.sh; if (h && !h.fired && !h.cancel) { h.hold = Math.min(h.t, FXK.CHARGE); h.cancel = h.t; } st.cast = null; };   // the game dropped the shot (no light left)
 FXK.busy = () => !!st.cast;
 
 const HP = V(), FW = V(), TMP = V();
@@ -338,6 +367,7 @@ FXK.step = function (rig, dt) {
   trails(dt, now);
   motes(dt, now);
   ashes(dt);
+  if (S.warm) warmFrame();
 };
 
 // threads for one gathering: one from the bulb, two from the air behind and above on either side. Everything is set in
@@ -354,14 +384,7 @@ function bez(P, u, o) { const v = 1 - u; return o.copy(P[0]).multiplyScalar(v * 
 // each thread is a few thin strands twisted round a curve that sways a little; bright streaks run along it into the hand
 const NL = 48, STR = 3;
 function threads(rig, ths, charge, dt, now) {
-  if (!S.lines) {
-    S.lines = [];
-    for (let i = 0; i < 3 * STR; i++) {
-      const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(new Float32Array(NL * 3), 3)); g.setAttribute("color", new T.BufferAttribute(new Float32Array(NL * 3), 3));
-      const l = new T.Line(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }));
-      l.frustumCulled = false; l.renderOrder = 100; l.visible = false; S.scene.add(l); S.lines.push(l);
-    }
-  }
+  makeLines();
   const WQ = rig.wrap.getWorldQuaternion(new T.Quaternion()), head = boneOf(rig, "head"), sway = t => Math.sin(now * 1.7 + t) * 0.06;
   const ramp = Math.min(1, charge * 3), spd = 1.3 + 1.2 * charge, A = V(), B = V(), Q = V();
   ths.forEach((th, ti) => {
@@ -390,12 +413,7 @@ function threads(rig, ths, charge, dt, now) {
 }
 // thin loops round the forming orb, tilted and turning (the rings round the orb in the gather picture)
 function loops(p, r, a, dt) {
-  if (!S.loops) {
-    const pts = []; for (let i = 0; i <= 48; i++) { const t = i / 48 * 6.283; pts.push(new T.Vector3(Math.cos(t), Math.sin(t) * 0.55, 0)); }
-    const geo = new T.BufferGeometry().setFromPoints(pts);
-    S.loops = [0, 1].map(i => { const l = new T.Line(geo, new T.LineBasicMaterial({ color: 0xffd28a, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }));
-      l.renderOrder = 100; l.visible = false; l.rotation.set(0.6 + i * 1.3, i * 0.9, 0); S.scene.add(l); return l; });
-  }
+  makeLoops();
   S.loops.forEach((l, i) => { l.visible = a > 0.01; if (!l.visible) return; l.position.copy(p); l.scale.setScalar(r * (1 + 0.25 * i));
     l.rotation.y += dt * (2.2 + i); l.rotation.z += dt * (1.3 - i * 2.4); l.material.opacity = 0.7 * a; });
 }
