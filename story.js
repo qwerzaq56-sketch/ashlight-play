@@ -72,7 +72,7 @@ function objective() {
   }
   if (HALL(ch.id)) {   // 11: walk to the girl; 12: talk to her where she fell; 13: nothing
     if (cs.part === 11 && !cs.talked) { const gp = girlPos(); return gp && { x: gp.x, y: gp.y, label: "소녀" }; }
-    if (cs.part === 11 && !cs.pin) { const [x, y] = P2(ch.hallPanel.x, ch.hallPanel.y); return { x, y, label: "배전함" }; }
+    if (cs.part === 11 && !cs.pin) { const gp = girlPos(); return gp && { x: gp.x, y: gp.y, label: "소녀" }; }   // 12-10 o: talk to her at the panel; she puts the fuse in
     if (cs.part === 12 && !cs.done) return { x: mx(ch.girlDown.x), y: my(ch.girlDown.y), label: "소녀" };
     return null;
   }
@@ -262,7 +262,7 @@ function script(dt, evs) {
       // m7: a catch rewinds to the checkpoint and the gap shadows go back to sleep in their gaps
       if (ch.lab || ch.id === "m7") resetShadows();
     }
-    if (e.type === "hit") { cs.weakT = WEAK; setFloat("", "섬광! ...불이 꺼질 듯 약해졌다. 앞이 잘 안 보인다.", 3.5); fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.45, r: 520 }, { kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.6, boost: 3.2, lr: 1100 }); if (window.FXF) FXF.flash(p.x, p.y); }
+    if (e.type === "hit") { cs.weakT = WEAK; setFloat("", "섬광! ...불이 꺼질 듯 약해졌다. 앞이 잘 안 보인다.", 3.5); fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.45, r: 520 }, { kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.6, boost: 3.2, lr: 1100 }); if (window.FXF) FXF.flash(p.x, p.y); if (window.FXK) FXK.flash(); }
     if (e.type === "stun") { fx.push({ kind: "stun", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 90 }); if (window.FXF) FXF.stun(e.x, e.y); }
     if (e.type === "shotlamp") fx.push({ kind: "pop", x: e.x, y: e.y, t0: simT, dur: 0.6, r: 220 });
   }
@@ -620,10 +620,10 @@ function hallStep(dt) {
     talk("m11a", () => say([["소녀", "아, 그리고 구슬. 이제 돌려줘."], ["", "(빛 구슬을 돌려주었다. 이제 빛을 던질 수 없다.)"], ["소녀", "저기 회관 벽에 꽂는 데 있어. 따라와!"]],
       () => { ST.unlock.throw = false; save(); cs.pin = null; cs.q = girlWalk(); }));
   }
-  // 12-10 d: the child follows her up to the panel and puts the fuse in (E); no cut moves the player
-  if (cs.part === 11 && cs.fuseWait && !dlg && pressed.e) {
-    const [px, py] = P2(ch.hallPanel.x, ch.hallPanel.y);
-    if (Math.hypot(px - p.x, py - p.y) < m(4)) { cs.fuseWait = 0; cs.pin = [p.x, p.y]; cs.girl.wait = false; floats = []; cs.q = fuseCut(); }
+  // 12-10 o: the child follows her up to the panel and talks to her (E); she puts her father's super fuse in herself
+  if (cs.part === 11 && cs.fuseWait && !dlg && pressed.e && Math.hypot(cs.girl.x - p.x, cs.girl.y - p.y) < m(4)) {
+    cs.fuseWait = 0; cs.pin = [p.x, p.y]; floats = [];
+    say([["소녀", "잘 봐. 아빠 슈퍼 퓨즈, 내가 꽂을게!"]], () => { cs.q = fuseCut(); });
   }
   runQ(dt);
   if (cs.pin) { p.x = cs.pin[0]; p.y = cs.pin[1]; }
@@ -646,7 +646,7 @@ function girlWalk() {
   const pulse = () => fx.push({ kind: "flash", x: cs.girl.x, y: cs.girl.y, t0: simT, dur: 0.45, boost: 2.4, lr: 900 });
   return [["wait", 0.4], ["do", pulse], ["wait", 0.5],
     ...lit.flatMap(l => [["do", () => { lampSet(l.id, true); spark(l._gx || l.x, l._gy || l.y); pulse(); if (window.SFX) SFX.events(g, [{ type: "relight" }]); }], ["wait", 0.55]]),   // relight: the recorded lamp_on clip, full volume (no x: the beat shouldn't fade with distance)
-    ["wait", 0.35], ["do", () => setFloat("", "(소녀를 따라가자. 회관 배전함 앞에서 E를 누르면 퓨즈를 꽂는다.)", 7)],
+    ["wait", 0.35], ["do", () => setFloat("", "(소녀를 따라가자. 회관 배전함 앞에서 소녀에게 E로 말을 걸자.)", 7)],
     ["wait", dur, step],
     ["do", () => { cs.girl.wait = true; cs.fuseWait = 1; }]];
 }
@@ -670,13 +670,14 @@ function girlPath(pts) {
   };
   return len / GIRL_WALK;
 }
-// 11-2: the fuse (sheet steps 2-9; 10-11 open map 12); the child is at the panel, she is beside it
+// 11-2: the fuse (sheet steps 2-9; 10-11 open map 12); the child is near the panel, she steps up to it and puts the fuse in
 function fuseCut() {
   const pn = ch.hallPanel, at = ch.girlAt, [px, py] = P2(pn.x, pn.y);
-  return [["do", () => lookAt(pn.x, pn.y)],
-    ["wait", 0.6], ["do", () => { g.S.panelIn = true; }], ["wait", 0.4],                // 2. the fuse in, the panel door swings shut (view3d)
+  return [["do", () => { lookAt(pn.x, pn.y); cs.girl.look = { x: px, y: py }; }],
+    ["wait", 0.7, girlTo(pn.x - 0.4, pn.y + 1.1)],                                     // 12-10 o: she steps up to the box, facing it
+    ["wait", 0.5], ["do", () => { g.S.panelIn = true; }], ["wait", 0.4],                // 2. she puts the fuse in, the panel door swings shut (view3d)
     ["do", () => spark(px, py)], ["wait", 0.45], ["do", () => spark(px, py)], ["wait", 0.6], ["do", () => spark(px, py)], ["wait", 0.7],   // 3. sparks
-    ["do", () => { cs.glow = 1; setFloat("소녀", "봐! 나 엄청 밝아!", 4); }], ["wait", 1.4],   // 4. her hand on the box: head lamp and orb too bright
+    ["do", () => { cs.glow = 1; cs.girl.look = null; setFloat("소녀", "봐! 나 엄청 밝아!", 4); }], ["wait", 1.4],   // 4. her hand on the box: head lamp and orb too bright
     ...D.HALL_LIT.flatMap(id => [["do", () => lampSet(id, true)], ["wait", 0.3]]),      // 5. the hall lights come on one by one
     ...g.S.crs.filter(c => c._m).flatMap(c => [["do", () => { c.mode = c._m; c._m = null; }], ["wait", 0.15]]),   // ...and the light shows the rest at the edges
     ["do", () => lookAt(61, 80)], ["wait", 0.5],
@@ -836,7 +837,13 @@ function readInput() {
   if (ST.unlock.flash && !(cs.weakT > 0)) inp.hit = !!keys.q;   // Q only: a left click is for looking around and kept firing the flash by accident
   if (pressed.c && ST.unlock.hood && g.lv.allowCover) cs.hood = !cs.hood;
   inp.cover = !!cs.hood;
-  if ((pressed.g || pressed.rclick) && ST.unlock.throw && g.lv.allowShoot) inp.shootAt = aim;
+  // light shot: gathered in the hand first (FXK.CHARGE s), then thrown at the aim of that moment (fx_kid.js draws both)
+  if ((pressed.g || pressed.rclick) && ST.unlock.throw && g.lv.allowShoot && cs.charge == null) { cs.charge = simT; if (window.FXK) FXK.charge(); }
+  if (cs.charge != null) {
+    if (simT < cs.charge || !ST.unlock.throw || !g.lv.allowShoot) cs.charge = null;
+    else if (simT - cs.charge >= (window.FXK ? FXK.CHARGE : 0)) { inp.shootAt = aim; inp.charged = true; cs.charge = null; if (window.FXK) FXK.fire(aim); }
+    else if (window.FXK) FXK.aimAt(aim);
+  }
   return inp;
 }
 
@@ -855,7 +862,7 @@ function frame(now) {
     const sub = 2 * (window.__story.speed || 1), h = dt / 2;
     for (let s = 0; s < sub; s++) {
       const inp = botDrive ? botDrive(h) : readInput();
-      if (s > 0 && !botDrive) { inp.shootAt = null; }   // a human click throws once per frame; the bot decides every sub-step
+      if (s > 0 && !botDrive && !inp.charged) { inp.shootAt = null; }   // a human click throws once per frame; the bot decides every sub-step
       L.step(g, inp, h); simT += h; spreadShadows(g);
       const evs = g.ev.slice();
       SFX.events(g, evs);
