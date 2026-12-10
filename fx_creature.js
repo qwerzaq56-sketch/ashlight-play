@@ -283,9 +283,12 @@ function push(f, D, k, stun, P, root) {
   const R = f.R, Dh = V().copy(D).setY(0).normalize();
   let hgt = 0.6, side = 0;
   if (P && root) {
-    const off = new T.Vector3(P.x - root.position.x, 0, P.z - root.position.z), r = off.length();
-    hgt = THREE_clamp((P.y - root.position.y) / f.H, 0.1, 1);
-    if (r > 1e-3) { const n = off.clone().multiplyScalar(-1 / r); side = Dh.x * off.z - Dh.z * off.x; Dh.addScaledVector(n, 0.9 * Math.min(1, r / 0.25)).normalize(); }
+    // 12-10 n (story): P is a world point, so compare it with the root's world place. root.position is local: inside the
+    // game's creature group it is ~0, the offset came out metres long and the twist kick (side * 14) spun the waist.
+    // side is also capped at the body's own radius
+    const rp = root.getWorldPosition(V()), off = new T.Vector3(P.x - rp.x, 0, P.z - rp.z), r = off.length();
+    hgt = THREE_clamp((P.y - rp.y) / f.H, 0.1, 1);
+    if (r > 1e-3) { const n = off.clone().multiplyScalar(-1 / r); side = THREE_clamp(Dh.x * off.z - Dh.z * off.x, -0.3, 0.3); Dh.addScaledVector(n, 0.9 * Math.min(1, r / 0.25)).normalize(); }
   }
   R.Dh.copy(Dh); R.A.crossVectors(new T.Vector3(0, 1, 0), R.Dh).normalize();
   const bendK = 0.45 + 0.9 * hgt, footK = 1.35 - 0.6 * hgt;
@@ -300,7 +303,7 @@ const QC = new T.Quaternion();
 function rotW(e, axis, ang, axis2, ang2) {   // world-space turns as the bone's own, undone first if the clip did not rewrite the bone
   if (e.d && e.b.quaternion.equals(e.last)) e.b.quaternion.premultiply(e.d.invert());
   e.d = null; if (Math.abs(ang) < 1e-4 && !ang2) return;
-  e.b.parent.getWorldQuaternion(QA); QB.setFromAxisAngle(axis, ang); if (ang2) QB.premultiply(QC.setFromAxisAngle(axis2, ang2));
+  e.b.parent.getWorldQuaternion(QA).normalize(); QB.setFromAxisAngle(axis, ang); if (ang2) QB.premultiply(QC.setFromAxisAngle(axis2, ang2));
   e.d = QA.clone().invert().multiply(QB).multiply(QA); e.b.quaternion.premultiply(e.d); e.last = e.b.quaternion.clone();
 }
 function react(f, root, dt) {

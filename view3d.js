@@ -7,9 +7,13 @@ const L = window.Lab;
 // 12-10: raised ground (level.terrain, set per build): every point drawn inside a rect is lifted by its h (ramp "s":
 // h at the north edge down to 0 at the south edge), so buildings, lamps, people and the camera all stand on it
 let TER = null;
-const TH = (x, y) => { if (!TER) return 0; for (const r of TER) if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) return r.ramp ? r.h * (r.y1 - y) / (r.y1 - r.y0) : r.h; return 0; };
-const V = (x, y, z) => new THREE.Vector3(x / 100, ((z || 0) + TH(x, y)) / 100, y / 100);
-const canvas = document.getElementById("gl");
+// hill: flat on top over the rect, easing to 0 over fx / fy outside it (smoothstep of the scaled distance to the rect)
+const hillH = (r, x, y) => { const dx = Math.max(r.x0 - x, 0, x - r.x1) / r.fx, dy = Math.max(r.y0 - y, 0, y - r.y1) / r.fy, t = 1 - Math.hypot(dx, dy); return t <= 0 ? 0 : r.h * t * t * (3 - 2 * t); };
+const TH = (x, y) => { if (!TER) return 0; let best = 0;
+  for (const r of TER) { if (r.hill) { best = Math.max(best, hillH(r, x, y)); continue; }
+    if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) best = Math.max(best, r.ramp ? r.h * (r.y1 - y) / (r.y1 - r.y0) : r.h); }
+  return best; };
+const V = (x, y, z) => new THREE.Vector3(x / 100, ((z || 0) + TH(x, y)) / 100, y / 100);const canvas = document.getElementById("gl");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 200);
@@ -373,6 +377,21 @@ function despike(t) {
 // standing on patrol: slower looks with pauses; walking: an occasional glance; chasing or stunned: straight ahead.
 // [max angle rad, min hold s, max hold s, spring rate, max turn speed rad/s]
 const LOOK = { search: [0.9, 1.1, 1.6, 2.4, 1.2], stand: [0.7, 1.6, 2.4, 1.8, 0.85], walk: [0.42, 1.8, 2.6, 1.8, 0.7] }, LOOKQ = [new THREE.Quaternion(), new THREE.Quaternion()], UPV = new THREE.Vector3(0, 1, 0);
+// 12-10 n: the spine / neck / head / arm bones the look and the fx bend turn on top of the clip. Where the clip doesn't
+// rewrite a bone, it still holds last frame's final pose: put back the pose from before the turns (poseBase, right after
+// the clip), or the turns pile up frame on frame (the waist / head spun after a flash hit). poseFin keeps the final pose.
+function poseBones(r) {
+  if (!r.pz) { const f = r.wrap && r.wrap.userData.fxc, R = f && f.R, set = new Set();
+    if (R) for (const e of [...R.spine, ...R.head, ...R.arms]) set.add(e.b);
+    for (const n of ["neck_01", "neck_02", "head"]) { const b = r.obj.getObjectByName(n); if (b) set.add(b); }
+    r.pz = { bones: [...set], base: [], fin: null }; r.pz.base = r.pz.bones.map(b => b.quaternion.clone()); }
+  return r.pz;
+}
+function poseBase(r) {
+  const P = poseBones(r);
+  P.bones.forEach((b, i) => { if (P.fin && b.quaternion.equals(P.fin[i])) b.quaternion.copy(P.base[i]); else P.base[i].copy(b.quaternion); });
+}
+function poseFin(r) { const P = poseBones(r); P.fin = P.bones.map((b, i) => (P.fin && P.fin[i] || new THREE.Quaternion()).copy(b.quaternion)); }
 function lookAround(r, dt, mode) {
   if (!r.look) r.look = { a: 0, tgt: 0, hold: 0.5, bones: ["neck_01", "neck_02", "head"].map(n => r.obj.getObjectByName(n)).filter(Boolean), w: [0.25, 0.3, 0.45] };
   const L = r.look, kind = mode === "chase" || mode === "stun" ? null : mode === "search" ? "search" : r.act.timeScale > 0 ? "walk" : "stand", K = LOOK[kind || "stand"];
@@ -391,15 +410,20 @@ function lookAround(r, dt, mode) {
   }
   // critically damped spring with a speed cap: eases out and in instead of snapping toward the target
   const k = K[3], h = Math.min(dt, 0.05); if (!isFinite(L.v)) L.v = 0; if (!isFinite(L.a)) L.a = 0; L.v +=((L.tgt - L.a) * k * k - 2 * k * L.v) * h;
-  L.v = Math.max(-K[4], Math.min(K[4], L.v)); L.a += L.v * h;
-  if (!L.d) { L.d = L.bones.map(() => null); L.res = L.bones.map(() => new THREE.Quaternion()); }
+  L.v = Math.max(-K[4], Math.min(K[4], L.v)); L.a = Math.max(-0.9, Math.min(0.9, L.a + L.v * h));   // 12-10 n: hard cap, it only ever looks around
+  if (!L.d) { L.d = L.bones.map(() => null); L.res = L.bones.map(() => new THREE.Quaternion()); L.base = L.bones.map(b => b.quaternion.clone()); }
   L.bones.forEach((b, i) => {
-    // the clip may not key these bones: then last frame's turn is still on them, so take it off before adding this one
-    if (L.d[i] && b.quaternion.equals(L.res[i])) b.quaternion.premultiply(L.d[i].invert());
+    // 12-10 n: the clip may not rewrite these bones. Then the bone still holds last frame's final pose (lookEnd, after the
+    // fx bend too): go back to the pose it had before any of it. Taking only our own turn back off failed as soon as the fx
+    // wrote the bone after us: the turn stayed on and piled up every frame (the head spun).
+    if (L.fin && b.quaternion.equals(L.fin[i])) b.quaternion.copy(L.base[i]); else L.base[i].copy(b.quaternion);
+    if (Math.abs(b.quaternion.length() - 1) > 0.02) b.quaternion.normalize();
     L.d[i] = null;
     if (Math.abs(L.a) < 1e-3) return;
     // world-up rotation turned into the bone's own frame: parent^-1 * R * parent
-    b.parent.getWorldQuaternion(LOOKQ[1]); LOOKQ[0].setFromAxisAngle(UPV, L.a * L.w[i]);
+    // 12-10 n: normalized: under the body's non-uniform scale the world quaternion isn't unit, so taking the turn back off
+    // shrank the bone's quaternion a little every frame until it was ~0 (the head spun)
+    b.parent.getWorldQuaternion(LOOKQ[1]).normalize(); LOOKQ[0].setFromAxisAngle(UPV, L.a * L.w[i]);
     L.d[i] = LOOKQ[1].clone().invert().multiply(LOOKQ[0]).multiply(LOOKQ[1]);
     b.quaternion.premultiply(L.d[i]); L.res[i].copy(b.quaternion);
   });
@@ -454,21 +478,69 @@ function ashBurst(mesh, sc) {
   const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; sc.add(pts); return pts;
 }
 function stepRig(r, grp, dt, running, mood) {
-  const p = grp.position, sp = r.last ? Math.hypot(p.x - r.last.x, p.z - r.last.z) / Math.max(dt, 1e-3) : 0;
-  r.last = { x: p.x, z: p.z };
+  // 12-10 ground speed smoothed (~0.1 s): the sim's step and the frame's wall-clock dt drift apart frame to frame, so the
+  // raw speed jitters and the clip choice / play rate with it. A frame with no position to compare keeps the last value.
+  const p = grp.position, raw = r.last ? Math.hypot(p.x - r.last.x, p.z - r.last.z) / Math.max(dt, 1e-3) : null;
+  r.sp = r.sp == null ? (raw || 0) : raw == null ? r.sp : r.sp + (raw - r.sp) * Math.min(1, dt * 10);
+  const sp = r.sp; r.last = { x: p.x, z: p.z };
   const M = MODELS[r.k], cl = CLIPS[r.k] || {};
   for (const n in cl) if (!r.acts[n]) r.acts[n] = r.mixer.clipAction(cl[n]);
   const stand = mood && r.acts[mood] ? mood : r.acts.idle ? "idle" : "walk";
   const runN = !running ? null : r.acts[running] ? running : r.acts.run ? "run" : null;
   const isRun = n => n.startsWith("run");
   const want = sp < 0.15 ? stand : runN || "walk";
-  if (want !== r.cur) { const a = r.acts[want]; a.reset(); a.play(); r.acts[r.cur].crossFadeTo(a, want === "walk" || isRun(want) ? 0.2 : 0.4, false); r.cur = want; }
-  const a = r.acts[r.cur], moving = r.cur === "walk" || isRun(r.cur);
-  if (sp < 0.15 && r.cur === "walk") { a.time = 0; a.timeScale = 0; }
-  else a.timeScale = !moving ? ((M.clipRate || {})[r.cur] || 1) : isRun(r.cur) ? Math.min(2.2, sp / ((M.runNat || {})[r.cur] || 3.2)) * (r.k === "kid" ? RUNRATE : 1) : Math.min(2.2, sp / M.nat);
+  const loco = n => n === "walk" || isRun(n);
+  blendRig(r, want, loco(want) && loco(r.cur) ? 0.25 : 0.4, dt);
+  const a = r.acts[r.cur], moving = loco(r.cur);
+  // every clip still blending in or out keeps its own rate: a walk fading out still steps at the walk's speed
+  for (const n in r.acts) {
+    const b = r.acts[n]; if (!r.w || !r.w[n]) continue;
+    if (n === "walk" && sp < 0.15 && r.cur === "walk") { b.time = 0; b.timeScale = 0; }
+    else b.timeScale = !loco(n) ? ((M.clipRate || {})[n] || 1) : isRun(n) ? Math.min(2.2, sp / ((M.runNat || {})[n] || 3.2)) * (r.k === "kid" ? RUNRATE : 1) : Math.min(2.2, sp / M.nat);
+  }
   r.mixer.update(dt);
   if (M.plant) plantRig(r, grp, dt, !moving);
   if (r.k === "kid") feet(r, grp, dt, moving && a.timeScale > 0, isRun(r.cur));
+}
+// 12-10 clip blending by weights (replaces crossFadeTo). r.w[name] is each clip's weight; they always sum to 1 and
+// ease toward the wanted clip over about `dur` seconds. A change of mind mid-blend carries on from the weights as they
+// are (crossFadeTo + reset() snapped the incoming clip to full weight: the odd pose that popped). A clip comes in from
+// its start only when it had faded out completely; walk <-> run instead come in at the same point of the stride
+// (footPhase: where the left foot is planted), so the legs don't cross during the blend.
+function blendRig(r, want, dur, dt) {
+  if (!r.w) { r.w = {}; for (const n in r.acts) { r.w[n] = n === r.cur ? 1 : 0; r.acts[n].stopFading(); } }
+  if (want !== r.cur) {
+    const a = r.acts[want], from = r.acts[r.cur];
+    if (!(r.w[want] > 0.02)) {
+      a.reset(); a.play();
+      const loco = n => n === "walk" || n.startsWith("run");
+      if (loco(want) && loco(r.cur) && from.timeScale > 0) {
+        const fd = from.getClip().duration, td = a.getClip().duration, u = from.time / fd - footPhase(r.k, r.cur) + footPhase(r.k, want);
+        a.time = ((u % 1) + 1) % 1 * td;
+      }
+    }
+    r.cur = want;
+  }
+  const k = 1 - Math.exp(-3 * dt / Math.max(dur, 1e-3));   // ~95% there after dur
+  for (const n in r.acts) {
+    const w = r.w[n] = n === r.cur ? (r.w[n] || 0) + (1 - (r.w[n] || 0)) * k : (r.w[n] || 0) * (1 - k), a = r.acts[n];
+    if (n !== r.cur && w < 0.002) { r.w[n] = 0; if (a.isRunning()) a.stop(); continue; }
+    if (!a.isRunning()) a.play();
+    a.setEffectiveWeight(w);
+  }
+}
+// normalized time (0..1) in a looping clip where the left foot is lowest relative to the right: sampled once per clip
+// on a hidden copy of the model
+function footPhase(k, name) {
+  const M = GLB[k], clip = name === "walk" ? M.clips.walk : (CLIPS[k] || {})[name]; if (!clip) return 0;
+  M.fp = M.fp || {}; if (M.fp[name] != null) return M.fp[name];
+  if (!M.fpRig) { const o = THREE.SkeletonUtils.clone(M.gl.scene); M.fpRig = { o, mx: new THREE.AnimationMixer(o), l: o.getObjectByName("foot_l"), r: o.getObjectByName("foot_r") }; }
+  const F = M.fpRig; if (!F.l || !F.r) return M.fp[name] = 0;
+  F.mx.stopAllAction(); const act = F.mx.clipAction(clip); act.play();
+  const vl = new THREE.Vector3(), vr = new THREE.Vector3(); let best = 0, bv = Infinity;
+  for (let i = 0; i < 48; i++) { F.mx.setTime(i / 48 * clip.duration); F.o.updateMatrixWorld(true);
+    const d = F.l.getWorldPosition(vl).y - F.r.getWorldPosition(vr).y; if (d < bv) { bv = d; best = i / 48; } }
+  act.stop(); return M.fp[name] = best;
 }
 // 12-09 turning on the spot: the head turns first; past TURN.start the body follows at TURN.speed while both feet stay
 // planted (two-bone IK on thigh / calf, the foot keeps its planted heading), and a foot that ends up too twisted or too
@@ -491,10 +563,11 @@ function legIK(g, T, fq) {   // thigh / calf / foot reach T (world); the foot en
   rotW(g.th, IKQ[2].setFromUnitVectors(C.sub(A).normalize(), T.clone().sub(A).normalize()));
   g.ft.parent.getWorldQuaternion(IKQ[3]); g.ft.quaternion.copy(IKQ[3].invert().multiply(fq)); g.ft.updateMatrixWorld(true);
 }
+const PLANT_OUT = 0.15;
 function plantRig(r, grp, dt, standing) {
   const tgt = grp.rotation.y;
   if (r.yaw === undefined || !standing) {
-    r.yaw = r.yaw === undefined ? tgt : r.yaw + L.angDiff(tgt, r.yaw) * Math.min(1, dt * 14); r.turning = false; r.plant = null;
+    r.yaw = r.yaw === undefined ? tgt : r.yaw + L.angDiff(tgt, r.yaw) * Math.min(1, dt * 14); r.turning = false;
   } else {
     const e = L.angDiff(tgt, r.yaw);
     if (!r.turning && Math.abs(e) > TURN.start) r.turning = true;
@@ -513,14 +586,16 @@ function plantRig(r, grp, dt, standing) {
     H.d[i] = IKQ[1].clone().invert().multiply(IKQ[0]).multiply(IKQ[1]); b.quaternion.premultiply(H.d[i]); H.res[i].copy(b.quaternion);
   });
   r.obj.updateMatrixWorld(true);
-  if (!standing) return;
+  // 12-10 the planted feet let go over PLANT_OUT s once the kid sets off, instead of snapping to the clip pose
+  r.pw = standing ? 1 : Math.max(0, (r.pw || 0) - dt / PLANT_OUT);
+  if (!r.pw) { r.plant = null; return; }
   if (!r.legs) r.legs = ["l", "r"].map(s => ({ th: r.obj.getObjectByName("thigh_" + s), ca: r.obj.getObjectByName("calf_" + s), ft: r.obj.getObjectByName("foot_" + s) })).filter(g => g.th && g.ca && g.ft);
   if (r.legs.length < 2) return;
   // where the clip puts each foot now (its "home" under the turned body), and its rotation there
   const home = r.legs.map(g => ({ p: g.ft.getWorldPosition(new THREE.Vector3()), q: g.ft.getWorldQuaternion(new THREE.Quaternion()) }));
-  if (!r.plant) r.plant = r.legs.map((g, i) => ({ p: home[i].p.clone(), yaw: r.yaw, step: null }));
+  if (!r.plant) { if (!standing) return; r.plant = r.legs.map((g, i) => ({ p: home[i].p.clone(), yaw: r.yaw, step: null })); }
   const P = r.plant, k = r.turning ? 1 : TURN.settle;
-  if (!P.some(f => f.step)) {   // start a step with the foot that is furthest off
+  if (standing && !P.some(f => f.step)) {   // start a step with the foot that is furthest off
     let best = -1, bv = 1;
     P.forEach((f, i) => { const tw = Math.abs(L.angDiff(r.yaw, f.yaw)) / (TURN.stepTwist * k), ds = Math.hypot(home[i].p.x - f.p.x, home[i].p.z - f.p.z) / (TURN.stepDist * k);
       const v = Math.max(tw, ds); if (v > bv) { bv = v; best = i; } });
@@ -534,7 +609,9 @@ function plantRig(r, grp, dt, standing) {
       fy = s.y0 + L.angDiff(r.yaw, s.y0) * u;
       if (s.t >= 1) { f.p.copy(h.p); f.yaw = r.yaw; f.step = null; fy = r.yaw; if (r.k === "kid" && window.SFX) SFX.step(false); }
     }
-    legIK(r.legs[i], T, IKQ[3].setFromAxisAngle(UPV, L.angDiff(fy, r.yaw)).multiply(h.q).clone());
+    const q = IKQ[3].setFromAxisAngle(UPV, L.angDiff(fy, r.yaw)).multiply(h.q).clone();
+    if (r.pw < 1) { T.lerp(h.p, 1 - r.pw); q.slerp(h.q, 1 - r.pw); }
+    legIK(r.legs[i], T, q);
   });
 }
 // 12-08 a jump scrubbed by its progress u (0..1, from the crouch to the landing): MODELS[k].jumpWin is the part of
@@ -542,7 +619,7 @@ function plantRig(r, grp, dt, standing) {
 function jumpRig(r, u, dt) {
   const cl = CLIPS[r.k] || {}; for (const n in cl) if (!r.acts[n]) r.acts[n] = r.mixer.clipAction(cl[n]);
   const want = r.acts.jump ? "jump" : r.acts.run ? "run" : "walk";
-  if (want !== r.cur) { const a = r.acts[want]; a.reset(); a.play(); r.acts[r.cur].crossFadeTo(a, 0.08, false); r.cur = want; }
+  blendRig(r, want, 0.08, dt);
   const a = r.acts[want], d = a.getClip().duration, w = MODELS[r.k].jumpWin || [0, d];
   a.timeScale = 0; a.time = want === "jump" ? w[0] + (w[1] - w[0]) * u : d * 0.3;
   r.mixer.update(dt); r.last = null;
@@ -581,9 +658,143 @@ function dispose() {
   scene = null;
 }
 
+// 12-10 c: a lamp model moved (or turned, scaled) in the F2 editor takes the lamp with it: the game's light point (l.x, l.y:
+// the light's reach), the bolt's hit point at the pole (l._hx, l._hy) and the bulb, glow, light, pool, shaft and rings all
+// shift by how far the globe moved from where the layout put it. Finds the model by its globe's glow uniform (l._glass).
+function followLamp(o) {
+  const l = o && o.l, gl = l && l._glass; if (!gl || !gl.length || !window.TOWN || !TOWN.REG) return;
+  if (!o.grp) { const r = TOWN.REG.find(q => q.grp.userData.glassU && gl.includes(q.grp.userData.glassU)); if (!r) return; o.grp = r.grp; o.k = r.k; }
+  const grp = o.grp, u = grp.userData, b = u.base; if (!b || !u.gLocal) return;
+  if (!o.c0) o.c0 = u.gLocal.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3().fromArray(b.pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(b.rot[0], b.rot[1], b.rot[2])), new THREE.Vector3().fromArray(b.scl)));
+  grp.updateMatrixWorld(true);
+  if (o.k === "lampPost") plinth(o, grp);   // wall-hung arm lamps need none
+  const c = grp.localToWorld(u.gLocal.clone()), dx = (c.x - o.c0.x) * 100, dy = (c.z - o.c0.z) * 100, dz = c.y - o.c0.y, a = o.at0;
+  if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) < 0.5 && !o.moved) return;
+  o.moved = true; l.x = l._x0 + dx; l.y = l._y0 + dy; l._gx = a.gx + dx; l._gy = a.gy + dy;
+  if (a.hx !== undefined) { l._hx = a.hx + dx; l._hy = a.hy + dy; }
+  for (const [m, p] of a.p) m.position.set(p.x + dx / 100, p.y + (m === o.disc || m === o.ring || m === o.pool ? 0 : dz), p.z + dy / 100);
+  drape(o.disc, l.x, l.y); drape(o.ring, l.x, l.y);
+}
+// 12-10 l: bend a flat() mesh onto the terrain around plan point (cx, cy); userData.off = cm over the ground
+// flat() turns the mesh by -90 deg about x: local (lx, ly, lz) -> world (lx, lz, -ly), so plan = (cx + lx*100, cy - ly*100)
+function drape(m, cx, cy) {
+  if (!m) return; const g = m.geometry, p = g.attributes.position, off = m.userData.off || 0, h0 = TH(cx, cy);
+  if (!m.userData.p0) m.userData.p0 = p.array.slice();
+  const a = m.userData.p0;
+  for (let i = 0; i < p.count; i++) p.setZ(i, (TH(cx + a[i * 3] * 100, cy - a[i * 3 + 1] * 100) - h0) / 100);
+  p.needsUpdate = true; g.computeBoundingSphere(); m.position.y = (h0 + off) / 100;
+}
+// ---- 12-10 l: fuse props after the art page (Docs/art: glass-tube fuse with brass caps; fuse box concept 1) ----
+// the fuse: a glass tube with brass caps and a ring, a glowing filament inside (about 0.12 m, k scales it up to read in play)
+function fuseItem(k) {
+  const grp = new THREE.Group(), brass = lam(0xb08a3a, 0x3a2a08, 0.5);
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.08, 14), new THREE.MeshLambertMaterial({ color: 0xe8f0ff, emissive: 0xffb050, emissiveIntensity: 0.35, transparent: true, opacity: 0.45, depthWrite: false }));
+  const fil = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.072, 6), new THREE.MeshBasicMaterial({ color: 0xffc860 }));
+  for (const y of [-0.05, 0.05]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.022, 14), brass); c.position.y = y; grp.add(c); }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.003, 6, 14), brass); ring.position.y = 0.071;
+  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.016, 6), brass); pin.position.y = -0.068;
+  grp.add(glass, fil, ring, pin); grp.scale.setScalar(k || 1); grp.userData.glass = glass; return grp;
+}
+// the fuse box: rusty green cabinet, sloped roof, two insulators with cables, a lightning plate on the door, a handle.
+// foot: stands on a concrete foot; else hung on a wall at 0.9 m. dir = plan direction the door faces. Door open = waiting for a fuse.
+function fuseBox(px, py, dir, foot) {
+  const grp = new THREE.Group(); grp.position.copy(V(px, py, 0)); grp.rotation.y = Math.atan2(dir[0], dir[1]); add(grp);
+  const W = 0.56, H = 0.86, D = 0.3, y0 = foot ? 0.22 : 0.9, yc = y0 + H / 2;
+  const green = lam(0x3c4a3a), rust = lam(0x4a3a2c), box = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); grp.add(b); return b; };
+  if (foot) box(0.64, 0.22, 0.42, lam(0x8a877e), 0, 0.11, 0);
+  box(W, H, D, green, 0, yc, 0);
+  const roof = box(W + 0.06, 0.05, D + 0.1, rust, 0, y0 + H + 0.03, 0); roof.rotation.x = 0.12;
+  // 12-10 l: the cables rise a little off the insulators, bend back and meet at one clamp on the wall behind the box
+  // (the nearest wall straight behind, up to 3 m); with no wall there they bend down the back into the foot
+  let back = null; for (let d = 0; d <= 300; d += 4) { const x = px - dir[0] * d, y = py - dir[1] * d; if (g.walls.some(w => !w.deco && x > w.x0 && x < w.x1 && y > w.y0 && y < w.y1)) { back = d / 100; break; } }
+  const top = y0 + H + 0.14, cabM = lam(0x141414), wall = back !== null && back > D / 2 - 0.02;
+  const cz = wall ? -back : -D / 2 - 0.05, cy = wall ? top + 0.26 : 0.1;
+  if (wall) { const cl = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.03), lam(0x2a2a28)); cl.position.set(0, cy, cz + 0.015); grp.add(cl); }
+  for (const x of [-0.11, 0.11]) {
+    const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.08, 10), lam(0xe6e0d2)); ins.position.set(x, y0 + H + 0.1, -0.02); grp.add(ins);
+    const P = (a, b, c) => new THREE.Vector3(a, b, c);
+    const pts = wall ? [P(x, top, -0.02), P(x, top + 0.12, -0.03), P(x * 0.7, top + 0.22, -0.1), P(x * 0.3, cy, Math.max(cz + 0.08, cz * 0.6)), P(x * 0.15, cy, cz + 0.02)]
+      : [P(x, top, -0.02), P(x, top + 0.12, -0.05), P(x * 0.8, top + 0.08, -D / 2 - 0.05), P(x * 0.6, yc, cz), P(x * 0.5, cy, cz)];
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.012, 6, false), cabM));
+  }
+  // inside (shows while the door is open): a dark recess, a copper back plate, two brass clips, the fuse once it is in
+  box(W - 0.08, H - 0.1, 0.004, lam(0x161814), 0, yc, D / 2 + 0.002).userData.noOutl = true;
+  box(0.26, 0.46, 0.004, lam(0x8a5a32, 0x1a0c04, 0.6), 0, yc, D / 2 + 0.006).userData.noOutl = true;
+  for (const dy of [-0.13, 0.13]) box(0.05, 0.04, 0.03, lam(0xb08a3a), 0, yc + dy, D / 2 + 0.02).userData.noOutl = true;
+  const fz = fuseItem(2.6); fz.position.set(0, yc, D / 2 + 0.04); fz.traverse(m => { m.userData.noOutl = true; }); grp.add(fz);
+  // the door, hinged on its left edge
+  const piv = new THREE.Group(); piv.position.set(-W / 2 + 0.02, yc, D / 2 + 0.012); grp.add(piv);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(W - 0.04, H - 0.06, 0.02), lam(0x435242)); door.position.x = (W - 0.04) / 2; piv.add(door);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.006), lam(0xe8e2cc)); plate.position.set((W - 0.04) / 2, 0.22, 0.013); piv.add(plate);
+  const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.07, 0.004), lam(0xd8a020, 0x3a2800)); bolt.position.set((W - 0.04) / 2, 0.22, 0.017); bolt.rotation.z = 0.35; piv.add(bolt);
+  const hdl = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.03), lam(0x1e1e1c)); hdl.position.set(W - 0.1, 0, 0.022); piv.add(hdl);
+  piv.rotation.y = -1.9;
+  return { grp, piv, fuse: fz, a: -1.9, fill: null };
+}
+// swing the door toward shut (fuse in) or open; the fuse inside shows only once it is in
+// openFed: a box that is fed when the chapter starts (m4 stair box) stands open with its fuse showing, so the fuse can be seen
+// burn out (it flickers and is gone); its door shuts only once the child puts a fuse in (S.putIds from story.js), never by itself
+function doorTo(b, filled, dt, openFed) {
+  if (!b) return;
+  const want = filled && !openFed ? 0 : -1.9;
+  if (b.fill === null) b.a = want;   // the first frame starts where the state is, no swing on load
+  b.fill = filled; b.a += (want - b.a) * Math.min(1, (dt || 0.016) * 6); b.piv.rotation.y = b.a; b.fuse.visible = filled && b.a < -0.35;   // seen going in; hidden once the door is nearly shut (the box has no real depth)
+}
+// outline on what the waypoint points at (fuse, fuse box, lamp): a back-face shell pushed out along the normals, pulsing
+let OUTL = null;
+function outlineOf(root) {
+  if (root.userData.outl) return root.userData.outl;
+  const list = [], mats = []; root.updateMatrixWorld(true);
+  root.traverse(m => {
+    if (!m.isMesh || m.isSkinnedMesh || m.userData.isOutl || m.userData.noOutl || !m.geometry.attributes.normal) return;
+    const s = new THREE.Vector3(); m.getWorldScale(s);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffd27a, side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    const w = 0.022 / Math.max(1e-3, (s.x + s.y + s.z) / 3), bp = m.geometry.parameters, isBox = m.geometry.type === "BoxGeometry";
+    if (!isBox) mat.onBeforeCompile = sh => { sh.uniforms.uW = { value: w }; sh.vertexShader = "uniform float uW;\n" + sh.vertexShader.replace("#include <begin_vertex>", "vec3 transformed = position + normal * uW;"); };
+    const h = new THREE.Mesh(m.geometry, mat); h.userData.isOutl = true; h.renderOrder = 2;
+    if (isBox) h.scale.set(1 + 2 * w / bp.width, 1 + 2 * w / bp.height, 1 + 2 * w / bp.depth);
+    m.add(h); list.push(h); mats.push(mat);
+  });
+  return (root.userData.outl = { list, mats });
+}
+function outlineSet(root) {
+  if (OUTL && OUTL.root === root) return;
+  if (OUTL) OUTL.o.mats.forEach(m => { m.opacity = 0; });
+  OUTL = root ? { root, o: outlineOf(root) } : null;
+}
+function outlineTick(t) { if (OUTL) { const a = 0.55 + 0.35 * Math.sin(t * 4); OUTL.o.mats.forEach(m => { m.opacity = a; }); OUTL.o.list.forEach(h => { h.visible = OUTL.root.visible !== false; }); } }
+// story.js hands the waypoint's objective each frame ({x, y, label} or null); pick the thing there to outline
+function target(o) {
+  if (!O || !o || o.goal) return outlineSet(null);
+  const near = (arr) => { let b = null, bd = 1e9; for (const [x, y, r] of arr) { const d = Math.hypot(x - o.x, y - o.y); if (d < bd) { bd = d; b = r; } } return bd < 300 ? b : null; };
+  const lv = g && g.lv; if (!lv) return outlineSet(null);
+  if (o.label === "퓨즈") return outlineSet(near((lv.pickups || []).filter(k => O.picks[k.id]).map(k => [k.x, k.y, O.picks[k.id]])));
+  if (o.label.startsWith("배전함")) {
+    const arr = (lv.slots || []).filter(s => O.slots[s.id]).map(s => [s.x, s.y, O.slots[s.id].grp]);
+    if (O.panel) arr.push([O.panel.grp.position.x * 100, O.panel.grp.position.z * 100, O.panel.grp]);
+    return outlineSet(near(arr));
+  }
+  if (o.label === "가로등") return outlineSet(near((lv.lamps || []).filter(l => O.lamps[l.id]).map(l => [l.x, l.y, O.lamps[l.id].grp || O.lamps[l.id].bulb])));
+  outlineSet(null);
+}
+
+// 12-10 k: a lamp post standing on a slope (the ground under its foot not level, or the post lifted off it in the F2
+// editor) gets a concrete block under it: top at the post's foot, bottom below the lowest ground round it. Follows the post.
+function plinth(o, grp) {
+  const p = grp.position, x = p.x * 100, y = p.z * 100, foot = p.y * 100, S = 45;
+  const hs = [TH(x - S, y - S), TH(x + S, y - S), TH(x - S, y + S), TH(x + S, y + S), TH(x, y)], lo = Math.min(...hs), hi = Math.max(...hs);
+  const need = hi - lo > 4 || foot - TH(x, y) > 3;
+  if (!need) { if (o.plinth) o.plinth.visible = false; return; }
+  if (!o.plinth) { o.plinth = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), lam(0x77736c)); o.plinth.castShadow = o.plinth.receiveShadow = true; scene.add(o.plinth); }
+  const top = Math.max(foot, hi + 2), bot = lo - 10;
+  o.plinth.visible = grp.visible; o.plinth.scale.set(S * 2 / 100, (top - bot) / 100, S * 2 / 100); o.plinth.position.set(x / 100, (top + bot) / 200, y / 100);
+}
+let DECO_ADD = null;
+const CEM_TILE = 120;   // 12-10 d: cm per cement tile on the deco path and yard (the user asked for a denser repeat than 3 m)   // set by build: makes an editor-added copy of a level tree / pyeongsang (see the deco block)
 // ---------- build one chapter ----------
 function build(game, chapter, api) {
-  dispose(); g = game; ch = chapter; TER = (g.lv && g.lv.terrain || []).map(r => g.lv.X ? Object.assign({}, r, { x0: g.lv.X(r.x0), x1: g.lv.X(r.x1), y0: g.lv.Y(r.y0), y1: g.lv.Y(r.y1) }) : r);   // into the widened map's frame, like the walls
+  dispose(); OUTL = null; g = game; ch = chapter; TER = (g.lv && g.lv.terrain || []).map(r => { const X = g.lv.X || (v => v), Y = g.lv.Y || (v => v);   // into the widened map's frame, like the walls
+    return Object.assign({}, r, { x0: X(r.x0), x1: X(r.x1), y0: Y(r.y0), y1: Y(r.y1) }, r.hill ? { fx: X(r.x1 + r.f) - X(r.x1), fy: Y(r.y1 + r.f) - Y(r.y1) } : {}); });
   const lv = g.lv, [W, H] = lv.size, look = api.look();
   scene = new THREE.Scene();
   const bg = look.bg;
@@ -599,6 +810,15 @@ function build(game, chapter, api) {
   ground.rotation.x = -Math.PI / 2; ground.position.set(W / 200, 0, H / 200); add(ground);
   // 12-10: raised ground: a block topped with the same ground (stone sides), a ramp drawn as a flight of steps
   for (const r of TER || []) {
+    if (r.hill) {   // the ground bent over the hill: a grid in the ground's own material, UVs where it lies on the ground plane
+      const ax = Math.max(0, r.x0 - r.fx), bx = Math.min(W, r.x1 + r.fx), ay = Math.max(0, r.y0 - r.fy), by = Math.min(H, r.y1 + r.fy);
+      const hg = new THREE.PlaneGeometry((bx - ax) / 100, (by - ay) / 100, Math.ceil((bx - ax) / 80), Math.ceil((by - ay) / 80));
+      hg.rotateX(-Math.PI / 2); hg.translate((ax + bx) / 200, 0, (ay + by) / 200);
+      const pa = hg.attributes.position, uv = hg.attributes.uv;
+      for (let i = 0; i < pa.count; i++) { const x = pa.getX(i) * 100, y = pa.getZ(i) * 100; pa.setY(i, hillH(r, x, y) / 100 + 0.006); uv.setXY(i, x / W, 1 - y / H); }
+      hg.computeVertexNormals(); add(new THREE.Mesh(hg, ground.material));
+      continue;
+    }
     const w = (r.x1 - r.x0) / 100, d = (r.y1 - r.y0) / 100, h = r.h / 100, cx = (r.x0 + r.x1) / 200, z0 = r.y0 / 100;
     if (!r.ramp) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lam(0x5e5a54)); m.position.set(cx, h / 2, z0 + d / 2); add(m);
@@ -621,24 +841,167 @@ function build(game, chapter, api) {
     for (const w of g.walls) if (w.kind === "wall" && w.y0 >= y0 - 1 && w.y1 <= y1 + 1) bank.add(w);
     o.bankY = [y0, y1];
   }
-  for (const w of g.walls) { const src = (g.lv.walls || [])[w.i]; if (src && src[6] === "car") { w.car = true; w.carCol = src[7]; } }
+  for (const w of g.walls) { const src = (g.lv.walls || [])[w.i]; if (src && src[6] === "car") { w.car = true; w.carCol = src[7]; } if (src && src[6] === "deco") w.deco = true; }
   const WIN = { m1: 0.6, m12: 0.22, m14: 0.1 }, dOpt = { add, V, chap: chapter.id, size: lv.size, walls: g.walls.filter(w => !bank.has(w)), winLit: WIN[chapter.id] !== undefined ? WIN[chapter.id] : 0.14 }, dressed = window.TOWN ? TOWN.dress(dOpt) : new Set();
   O.sky = window.TOWN && TOWN.skyline ? add(TOWN.skyline()) : null;
   O.litWins = dOpt.litWins; O.litK = -1;
   for (const w of bank) { texBox(w.x0, w.y0, w.x1, w.y1, w.h, 0x55524a, "wall"); boxMesh(w.x0, w.y0, w.x1, w.y1, w.h, w.h + 14, lam(0x2c3a26)); }
   for (const w of g.walls) {
-    if (dressed.has(w) || bank.has(w)) continue;
-    const col = { wall: 0x3a3d48, hedge: 0x24382a, fence: 0x6c7380, low: 0x4b4438, phantom: 0x3a3d48, glass: 0x7fa6c8 }[w.kind] || 0x3a3d48;
+    if (dressed.has(w) || bank.has(w) || w.deco) continue;   // deco: collision only, drawn from level.deco below
+    const col ={ wall: 0x3a3d48, hedge: 0x24382a, fence: 0x6c7380, low: 0x4b4438, phantom: 0x3a3d48, glass: 0x7fa6c8 }[w.kind] || 0x3a3d48;
     if (w.kind === "fence") { boxMesh(w.x0, w.y0, w.x1, w.y1, 0, w.h, new THREE.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false })); boxMesh(w.x0, w.y0, w.x1, w.y1, w.h - 6, w.h, lam(col)); }
     else if (w.kind === "water") boxMesh(w.x0, w.y0, w.x1, w.y1, 0, 4, new THREE.MeshLambertMaterial({ color: 0x10223a, emissive: 0x08162a, emissiveIntensity: 0.6 }));
     else if (w.kind === "glass") boxMesh(w.x0, w.y0, w.x1, w.y1, 0, w.h, new THREE.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.22, depthWrite: false }));
     else texBox(w.x0, w.y0, w.x1, w.y1, w.h, col, w.kind === "low" || w.kind === "hedge" ? w.kind : "wall");
+  }
+  // 12-10 b: level decor (data.js deco), in the widened map's frame: a paved path laid on the ground (it follows the
+  // terrain), a tree (trunk, limbs, a clumped crown), a wooden pyeongsang (boards on short legs)
+  { const X = lv.X || (v => v), Y = lv.Y || (v => v);
+    // 12-10 c: the tree and the pyeongsang go into one group each and onto TOWN.REG, so the F2 editor (leveledit.js) can
+    // pick, move, turn and scale them in 3D; its saved transform (town edits, per chapter, id deco:<kind>@x,y) is put back here
+    const regDeco = (d, n0, ax, ay) => {
+      if (!window.TOWN || !TOWN.REG || !TOWN.chapEd) return;
+      const kids = scene.children.slice(n0), grp = new THREE.Group(), o = V(ax, ay, 0);
+      grp.position.copy(o); for (const k of kids) { scene.remove(k); k.position.sub(o); grp.add(k); } scene.add(grp);
+      const id = "deco:" + d.kind + "@" + Math.round(d.x0 !== undefined ? d.x0 : d.x) + "," + Math.round(d.y0 !== undefined ? d.y0 : d.y);
+      grp.userData.base = { pos: grp.position.toArray(), rot: [0, 0, 0], scl: [1, 1, 1] };
+      TOWN.REG.push({ id, k: { tree: "나무", pyeong: "평상" }[d.kind] || d.kind, grp });
+      const e = (TOWN.chapEd().set || {})[id]; if (e) TOWN.applyEdit(grp, e);
+    };
+    const ribbon = (P, hw) => {   // the path's ground ribbon through points P (widened cm), riding the terrain
+      const S = [], pos = [], idx = [], uv = [];
+      for (let i = 0; i < P.length - 1; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 60)); for (let k = 0; k < n; k++) S.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]); }
+        S.push(P[P.length - 1]);
+        // 12-10 j: across the width too (one column per ~60 cm), each vertex at the terrain height TH people stand on + 2 cm
+        // (on the yard top + 4.5 cm, over its 3 cm slab): the old two-edge strip was lifted 14 cm wherever one edge touched
+        // the hill's skirt and ran straight between the edges, so on the slope and the west road the children walked buried
+        // in it. Fighting the coarse hill mesh is left to polygonOffset on the path material (cementMat).
+        const NC = Math.max(2, Math.ceil(2 * hw / 60));
+        let run = 0;
+        S.forEach(([x, y], i) => {
+          const a = S[Math.max(0, i - 1)], b = S[Math.min(S.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * hw, ny = dx / l * hw;
+          if (i) run += Math.hypot(x - S[i - 1][0], y - S[i - 1][1]);
+          for (let j = 0; j <= NC; j++) {
+            const s = -1 + 2 * j / NC, px = x + nx * s, py = y + ny * s, t0 = TH(px, py), top = t0 > 1 && Math.abs(TH(px + 60, py) - t0) + Math.abs(TH(px, py + 60) - t0) < 0.5;   // flat high ground: the yard
+            pos.push(px / 100, (t0 + (top ? 4.5 : 2)) / 100, py / 100); uv.push((s + 1) * hw / CEM_TILE, run / CEM_TILE);
+          }
+          if (i) for (let j = 0; j < NC; j++) { const q = i * (NC + 1) + j, r = q - (NC + 1); idx.push(r, r + 1, q, r + 1, q + 1, q); }
+        });
+        const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+        return geo;
+    };
+    // 12-10 d: the path and the yard get the town's cement tile (tex/cement.jpg with its normal and roughness maps from
+    // tools/make_pbr.py, as town3d.js uses them on walls; normal strength NORM.cement 0.7) instead of flat colour;
+    // rx, ry: tiles across the mesh's own uv (1 = uv already in tiles)
+    const cementMat = (col, rx, ry) => {
+      const ld = f => { const t = new THREE.TextureLoader().load("tex/" + f + ".jpg?v=1203a"); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.repeat.set(rx, ry); return t; };
+      const map = ld("cement");
+      return new THREE.MeshStandardMaterial({ color: col, map, normalMap: ld("cement_n"), normalScale: new THREE.Vector2(0.7, 0.7), roughnessMap: ld("cement_r"), roughness: 1, metalness: 0,
+        emissive: 0x0c0b0a, emissiveMap: map, side: THREE.DoubleSide });
+    };
+    // draws one deco item where data.js puts it; returns its anchor (widened cm) for the tree and the pyeongsang
+    const drawOne = d => {
+      if (d.kind === "path") {
+        // 12-10 e: WIDEN (lab/levels/34_s4alley.js) already widened d.pts (it maps every o.pts); mapping them again here
+        // had pushed the path ~4.7 m east of where it was drawn
+        const pm = cementMat(0x8a857c, 1, 1); pm.polygonOffset = true; pm.polygonOffsetFactor = -2; pm.polygonOffsetUnits = -4;   // 12-10 j: wins over the coarse hill mesh while lying 2 cm over TH
+        add(new THREE.Mesh(ribbon(d.pts, (X(d.w) - X(0)) / 2), pm));
+      } else if (d.kind === "yard") {   // the flat paved yard before the hall, a kerb along its open edge
+        const x0 = X(d.x0), y0 = Y(d.y0), x1 = X(d.x1), y1 = Y(d.y1);
+        boxMesh(x0, y0, x1, y1, 0, 3, lam(0x7d776d));
+        // the kerb along the open edge, with a gap where a path crosses it (12-10 e: the path runs on up to the panel)
+        const gaps = [];
+        for (const q of lv.deco || []) if (q.kind === "path") for (let i = 0; i + 1 < q.pts.length; i++) {
+          const [ax, ay] = q.pts[i], [bx, by] = q.pts[i + 1]; if ((ay - y1) * (by - y1) > 0 || ay === by) continue;
+          const cx = ax + (bx - ax) * (y1 - ay) / (by - ay), hw = (X(q.w) - X(0)) / 2 * Math.hypot(bx - ax, by - ay) / Math.abs(by - ay); gaps.push([cx - hw, cx + hw]);
+        }
+        let kx = x0; for (const [g0, g1] of gaps.sort((a, b) => a[0] - b[0])) { if (g0 > kx) boxMesh(kx, y1 - 18, g0, y1, 0, 9, lam(0x5e5952)); kx = Math.max(kx, g1); }
+        if (kx < x1) boxMesh(kx, y1 - 18, x1, y1, 0, 9, lam(0x5e5952));
+        flat(new THREE.PlaneGeometry((x1 - x0) / 100, (y1 - y0) / 100), cementMat(0x9a958b, (x1 - x0) / CEM_TILE, (y1 - y0) / CEM_TILE), (x0 + x1) / 2, (y0 + y1) / 2, 3.2);   // the paving on its top
+      } else if (d.kind === "tree") {
+        const x = X(d.x), y = Y(d.y), h = d.h, r = d.r; let s = (x * 7 + y * 13) % 2147483647 || 1; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+        // an old village tree (zelkova): a thick trunk forking low into a few big limbs that climb and spread, each
+        // forking again, and a broad umbrella crown made of leaf clumps hung at the limb tips
+        const bark = lam(0x4a3d30), g0 = TH(x, y);
+        const limb = (a, b, r0, r1) => {   // a cylinder from point a to b (cm, [x, y, z] above the ground at the tree)
+          const A = new THREE.Vector3(a[0] / 100, (a[2] + g0) / 100, a[1] / 100), B = new THREE.Vector3(b[0] / 100, (b[2] + g0) / 100, b[1] / 100), L = A.distanceTo(B);
+          const m = new THREE.Mesh(new THREE.CylinderGeometry(r1 / 100, r0 / 100, L, 8), bark); m.position.copy(A).add(B).multiplyScalar(0.5);
+          m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize()); add(m);
+        };
+        const fork = h * 0.34, top = [x, y, fork], tips = [];
+        limb([x, y, -10], top, 34, 27); limb([x, y, -10], [x, y, 22], 46, 34);   // the trunk, flared at the root
+        const n = 4, a0 = rnd() * 6.28;
+        for (let i = 0; i < n; i++) {
+          const a = a0 + i * 6.28 / n + (rnd() - 0.5) * 0.7, out = r * (0.42 + rnd() * 0.16), up = h * (0.3 + rnd() * 0.12);
+          const mid = [x + Math.cos(a) * out, y + Math.sin(a) * out, fork + up]; limb(top, mid, 20, 13);
+          for (const da of [-0.55, 0.5]) {   // each limb forks once more, out to the crown's rim
+            const b = a + da + (rnd() - 0.5) * 0.3, o2 = r * (0.28 + rnd() * 0.18), end = [mid[0] + Math.cos(b) * o2, mid[1] + Math.sin(b) * o2, mid[2] + h * (0.1 + rnd() * 0.08)];
+            limb(mid, end, 11, 6); tips.push(end);
+          }
+          tips.push([mid[0], mid[1], mid[2] + h * 0.08]);
+        }
+        const leaf = [0x2f4a2a, 0x3a5a32, 0x284024, 0x45683a].map(c => new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+        tips.forEach((t, i) => {   // the crown: two or three flattened clumps round every tip, wider than tall
+          for (let k = 0; k < 3; k++) {
+            const rr = r * (0.26 + rnd() * 0.14), c = new THREE.Mesh(new THREE.IcosahedronGeometry(rr / 100, 1), leaf[(i + k) % 4]);
+            const p = [t[0] + (rnd() - 0.5) * rr, t[1] + (rnd() - 0.5) * rr, t[2] + 20 + rnd() * 40];
+            c.position.set(p[0] / 100, (p[2] + g0) / 100, p[1] / 100); c.scale.set(1.25, 0.6, 1.25); c.rotation.y = rnd() * 3; add(c);
+          }
+        });
+        return [x, y];
+      } else if (d.kind === "pyeong") {
+        // a park pyeongsang: long boards on a deep apron, thick square block legs, a low rail round the back and both
+        // ends (two bars on posts), open at the front (the y0 side, toward the path)
+        const x0 = X(d.x0), y0 = Y(d.y0), x1 = X(d.x1), y1 = Y(d.y1), wood = lam(0xa0643a), dark = lam(0x7e4a28), F = 42, T = 6, P = 9;
+        boxMesh(x0 + 3, y0 + 3, x1 - 3, y1 - 3, F, F + 3, wood);   // the deck
+        for (let i = 1; i < 12; i++) { const yy = y0 + (y1 - y0) * i / 12; boxMesh(x0 + 4, yy - 0.6, x1 - 4, yy + 0.6, F + 3, F + 3.3, dark); }   // boards run lengthwise
+        boxMesh(x0, y0, x1, y0 + T, F - 10, F + 3, wood); boxMesh(x0, y1 - T, x1, y1, F - 10, F + 3, wood);   // the apron
+        boxMesh(x0, y0, x0 + T, y1, F - 10, F + 3, wood); boxMesh(x1 - T, y0, x1, y1, F - 10, F + 3, wood);
+        for (const [lx, ly] of [[x0, y0], [x1 - 22, y0], [x0, y1 - 22], [x1 - 22, y1 - 22]]) boxMesh(lx, ly, lx + 22, ly + 22, 0, F - 10, dark);   // block legs
+        const post = (px, py) => boxMesh(px - P / 2, py - P / 2, px + P / 2, py + P / 2, F + 3, F + 48, wood), xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
+        for (const [px, py] of [[x0 + 5, y0 + 5], [x1 - 5, y0 + 5], [x0 + 5, y1 - 5], [x1 - 5, y1 - 5], [x0 + 5, ym], [x1 - 5, ym]]) post(px, py);
+        const nb = Math.max(1, Math.round((x1 - x0) / 110)); for (let i = 1; i < nb; i++) post(x0 + (x1 - x0) * i / nb, y1 - 5);   // back posts about a metre apart
+        if (x1 - x0 > 250) for (const lx of [(x0 + x1) / 2 - 11]) for (const ly of [y0, y1 - 22]) boxMesh(lx, ly, lx + 22, ly + 22, 0, F - 10, dark);   // a long deck gets middle legs
+        for (const [lo, hi] of [[F + 20, F + 27], [F + 40, F + 48]]) {   // two rails: back, left end, right end
+          boxMesh(x0, y1 - 8, x1, y1 - 2, lo, hi, wood); boxMesh(x0 + 2, y0, x0 + 8, y1, lo, hi, wood); boxMesh(x1 - 8, y0, x1 - 2, y1, lo, hi, wood);
+        }
+        return [(x0 + x1) / 2, (y0 + y1) / 2];
+      }
+      return null;
+    };
+    for (const d of lv.deco || []) { const n0 = scene.children.length, at = drawOne(d); if (at) regDeco(d, n0, at[0], at[1]); }
+    // copies made in the F2 editor (its add / duplicate): town edits add entries of kind 나무 / 평상, drawn like the first
+    // tree / pyeongsang of this level and moved to the copy's transform. DECO_ADD lets TOWN.prop (wrapped below) make one live.
+    const KINDS = { "나무": "tree", "평상": "pyeong" }, src = k => (lv.deco || []).find(d => d.kind === KINDS[k]);
+    DECO_ADD = (k, o) => {
+      const d = src(k); if (!d) return;
+      const n0 = scene.children.length, at = drawOne(d), kids = scene.children.slice(n0), grp = new THREE.Group(), p = V(at[0], at[1], 0);
+      grp.position.copy(p); for (const c of kids) { scene.remove(c); c.position.sub(p); grp.add(c); } scene.add(grp);
+      grp.userData.base = { pos: grp.position.toArray(), rot: [0, 0, 0], scl: [1, 1, 1] };
+      TOWN.REG.push({ id: o.id, k, grp, added: true, ai: o.ai }); if (o.edit) TOWN.applyEdit(grp, o.edit);
+    };
+    DECO_ADD.kinds = KINDS;
+    if (window.TOWN && TOWN.prop && !TOWN.prop.deco) {   // the editor's add / duplicate call TOWN.prop: deco kinds go to DECO_ADD
+      const p0 = TOWN.prop;
+      TOWN.prop = function (add_, V_, k) { if (DECO_ADD && DECO_ADD.kinds[k]) return DECO_ADD(k, arguments[8] || {}); return p0.apply(this, arguments); };
+      TOWN.prop.deco = true;
+    }
+    if (window.TOWN && TOWN.chapEd) (TOWN.chapEd().add || []).forEach((a, ai) => { if (KINDS[a.k]) DECO_ADD(a.k, { id: "+" + a.k + "#" + (ai + 1), ai, edit: a }); });
+  }
+  // 12-10 e: the hall's fuse panel (chapter.hallPanel, plan metres) as a grey box on the wall face just north of it, at
+  // chest height, with a yellow warning plate and a small amber lamp; the map had no panel model before
+  if (chapter.hallPanel) {
+    const px = g.lv.X(chapter.hallPanel.x * 30), py = g.lv.Y(chapter.hallPanel.y * 30);
+    const wy = Math.max(...g.walls.filter(w => !w.deco && px > w.x0 && px < w.x1 && w.y1 <= py + 5).map(w => w.y1), py - 20);
+    O.panel = fuseBox(px, wy + 16, [0, 1], false);   // 12-10 l: the same fuse box, hung on the wall (no foot); g.S.panelIn closes it
   }
   // house windows (story decor): a warm pane on the wall face nearest the road
   for (const [wx, wy] of chapter.windows || []) {
     const x = g.lv.X(wx * 30), y = g.lv.Y(wy * 30), m = boxMesh(x - 35, y - 4, x + 35, y + 4, 150, 215, lam(0x302a20, 0xffc070, 1.1)); O.windows.push({ m, wx });
   }
   for (const l of lv.lamps || []) {
+    // 12-10 c: a lamp moved in the F2 editor drags its light point along (followLamps); every build starts from the data's point
+    if (l._x0 === undefined) { l._x0 = l.x; l._y0 = l.y; } else { l.x = l._x0; l.y = l._y0; }
     const o = {}, col = l.kind === "dead" ? 0x8fc8ff : 0xffd27a, h = l.h || 300;
     const pw = l.big ? 12 : 7;
     // art pass: town3d.js draws the lamp (pole off to the side, arm, globe over the lamp's point); else the plain pole
@@ -647,6 +1010,7 @@ function build(game, chapter, api) {
       const free = (x, y) => !g.walls.some(w => x > w.x0 - 30 && x < w.x1 + 30 && y > w.y0 - 30 && y < w.y1 + 30);
       let best = [1, 0], bd = -1, room = 600;   // put the pole toward the nearest wall, the globe out over the street
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { let d = 0; while (d < 600 && free(l.x - dx * d, l.y - dy * d)) d += 20; const sc = d < 600 ? 600 - d : 0; if (sc > bd) { bd = sc; best = [dx, dy]; room = d; } }
+      if (l.dir) { best = l.dir; room = 1e4; }   // 12-10 c: the arm's direction set in the F2 editor (data.js dir)
       gr = TOWN.lamp(add, V, l, h, best, l.big, room + 15);   // room: how far the pole may stand from the lamp's point (cm)
     } else {
       boxMesh(l.x - pw, l.y - pw, l.x + pw, l.y + pw, 0, h, lam(0x2b2e36));
@@ -669,14 +1033,22 @@ function build(game, chapter, api) {
     if (gr) { o.glow.material.color.setHex(blue ? 0x8fc8ff : 0xffb060); o.glow.material.opacity = 0.6; o.bulb.material.emissive.setHex(blue ? 0x9fd0ff : 0xffb460); o.bulb.material.color.setHex(blue ? 0x20262e : 0x2a2620); }
     if (l.kind === "fuse") o.box = boxMesh(l.x - 16, l.y + 8, l.x + 16, l.y + 24, 90, 150, lam(0x5a4a2a, 0xffa040, 0.6));
     o.light = new THREE.PointLight(gr ? (blue ? 0x9cc8ff : 0xffb066) : col, 0, ((l.r || 240) * (gr ? 3.4 : 2.4)) / 100, gr ? 1.1 : 1.5); o.light.position.copy(o.bulb.position).setY((h - 20) / 100); add(o.light);
-    o.disc = flat(new THREE.CircleGeometry((l.r || 240) / 100, 48), basic(col, 0.06), l.x, l.y, 1.5);
-    o.ring = flat(new THREE.RingGeometry((l.r || 240) / 100 - 0.05, (l.r || 240) / 100, 64), basic(col, 0.3), l.x, l.y, 2);
+    // 12-10 d: on the hall yard (data.js deco yard, a 3 cm paved slab) the reach disc, ring and pool sit above the slab
+    const yl = (lv.deco || []).some(d => d.kind === "yard" && l.x > (lv.X || (v => v))(d.x0) && l.x < (lv.X || (v => v))(d.x1) && l.y > (lv.Y || (v => v))(d.y0) && l.y < (lv.Y || (v => v))(d.y1)) ? 3.5 : 0;
+    if (o.pool && yl) o.pool.position.y += yl / 100;
+    // 12-10 l: the reach disc and ring follow the ground (drape), a little over the path ribbons (TH+2..4.5), so on slopes they neither float nor sink
+    o.disc = flat(new THREE.RingGeometry(0.01, (l.r || 240) / 100, 48, 10), basic(col, 0.06), l.x, l.y, 4.5 + yl); o.disc.userData.off = 4.5 + yl;
+    o.ring = flat(new THREE.RingGeometry((l.r || 240) / 100 - 0.05, (l.r || 240) / 100, 64), basic(col, 0.3), l.x, l.y, 5.5 + yl); o.ring.userData.off = 5.5 + yl;
+    drape(o.disc, l.x, l.y); drape(o.ring, l.x, l.y);
     o.col = col; O.lamps[l.id] = o;
+    o.l = l; o.at0 = { gx: l._gx, gy: l._gy, hx: l._hx, hy: l._hy, p: ["bulb", "glow", "light", "pool", "shaft", "disc", "ring"].filter(k => o[k]).map(k => [o[k], o[k].position.clone()]) };
   }
+  // 12-10 l: the fuse box from the art page (concept 1: rusty green cabinet on a concrete foot), door open until the fuse is in
   for (const s of lv.slots || []) {
-    boxMesh(s.x - 25, s.y - 25, s.x + 25, s.y + 25, 0, 120, lam(0x3a3f4a));
-    const lm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.22), lam(0x222222, 0xffa040, 0)); lm.position.copy(V(s.x, s.y, 128)); add(lm);
-    label(s.name ? "배전함 · " + s.name : "배전함", s.x, s.y, 180, { size: 0.2 }); O.slots[s.id] = lm;
+    const free = (x, y) => !g.walls.some(w => x > w.x0 - 20 && x < w.x1 + 20 && y > w.y0 - 20 && y < w.y1 + 20);
+    let best = [0, 1], bd = -1; for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1]]) { let d = 0; while (d < 400 && free(s.x + dx * d, s.y + dy * d)) d += 20; if (d > bd) { bd = d; best = [dx, dy]; } }
+    O.slots[s.id] = fuseBox(s.x, s.y, s.dir || best, true);
+    label(s.name ? "배전함 · " + s.name : "배전함", s.x, s.y, 180, { size: 0.2 });
   }
   for (const s of lv.switches || []) { boxMesh(s.x - 18, s.y - 18, s.x + 18, s.y + 18, 0, 110, lam(0x4a4f5a, s.col || 0x7fd6ff, 0.4)); label(s.name || "스위치", s.x, s.y, 160, { size: 0.2 }); }
   // checkpoints (chargers): a short post with a green lantern, a ring on the ground; brighter once taken
@@ -691,7 +1063,7 @@ function build(game, chapter, api) {
     O.cps[c.id] = o;
   }
   for (const p of lv.pickups || []) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.08), lam(0x7a5a2a, 0xffa040, 0.7)); m.position.copy(V(p.x, p.y, 12)); add(m); O.picks[p.id] = m;
+    const m = fuseItem(1.7); m.position.copy(V(p.x, p.y, 30)); m.userData.y0 = m.position.y; m.userData.ph = Math.random() * 6; add(m); O.picks[p.id] = m;
   }
   for (const o of g.gates) {
     if (!o.shutter) { O.gates[o.id] = boxMesh(o.x0, o.y0, o.x1, o.y1, 0, o.h || 260, lam(o.col || 0x50555f)); continue; }
@@ -793,7 +1165,8 @@ function sync(api, dt) {
   if (O.litWins && api.winOff) { const k = Math.round(api.winOff() * 40) / 40; if (k !== O.litK) { O.litK = k; O.litWins.set(k); } }
   // lamps
   for (const l of lv.lamps || []) {
-    const o = O.lamps[l.id], on = L.lampOn(g, l);
+    const o = O.lamps[l.id]; followLamp(o);
+    const on = L.lampOn(g, l);
     let fl = 1; if (on && S.lamps[l.id].until > 0 && S.lamps[l.id].until - S.t < 3 && Math.sin(S.t * 14) > 0) fl = 0.3;
     // Tripo lamps whose globe material is in (town3d glassGlow): the glass itself lights up, no sphere over it
     const gls = l._glass && l._glass.length ? l._glass : null; if (gls) for (const u of gls) u.uOn.value = on ? fl : 0; o.bulb.visible = !gls;
@@ -808,13 +1181,15 @@ function sync(api, dt) {
     if (o.box) o.box.material.emissiveIntensity = S.lamps[l.id].fuse ? 0.8 : 0;
   }
   for (const w of O.windows) w.m.visible = api.windowOn(w.wx);
-  for (const s of lv.slots || []) O.slots[s.id].material.emissiveIntensity = S.slots[s.id] ? 1.2 : 0.05;
+  for (const s of lv.slots || []) doorTo(O.slots[s.id], !!S.slots[s.id], dt, S.openFed && S.openFed[s.id]);
+  if (O.panel) doorTo(O.panel, !!S.panelIn, dt);
+  outlineTick(S.t);
   for (const o of g.gates) {
     const G = O.gates[o.id];
     if (G.shutter) { const want = L.gateOpen(g, o) ? 0.08 : G.h / 100; G.shutter.scale.y += (want - G.shutter.scale.y) * Math.min(1, dt * 1.6); }
     else G.visible = !L.gateOpen(g, o);
   }
-  for (const k of lv.pickups || []) O.picks[k.id].visible = S.picks[k.id] > 0;
+  for (const k of lv.pickups || []) { const m = O.picks[k.id], u = m.userData; m.visible = S.picks[k.id] > 0; m.rotation.y = S.t * 1.2 + u.ph; m.position.y = u.y0 + Math.sin(S.t * 2 + u.ph) * 0.04; }
   for (const c of lv.chargers || []) { const o = O.cps[c.id], on = S.cp === c.id, pulse = on ? 1 : 0.6 + 0.4 * Math.sin(S.t * 3); o.lamp.material.emissiveIntensity = on ? 1.6 : 0.5 * pulse; o.light.intensity = on ? 1.1 : 0.3 * pulse; o.ring.material.opacity = on ? 0.7 : 0.3 * pulse; o.disc.material.opacity = on ? 0.12 : 0.04; }
   for (const o of g.trains) { const ob = O.trains[o.id], on = !!S.trainOn[o.id], ph = ((S.t + (o.t0 || 0)) % o.period + o.period) % o.period; ob.m.visible = on; ob.warn.material.opacity = on ? 0 : o.period - ph < 2.5 ? (Math.sin(S.t * 16) > 0 ? 0.45 : 0.1) : 0.05; }
   O.goal.visible = O.goalLabel.visible = api.goalAllowed();
@@ -841,8 +1216,11 @@ function sync(api, dt) {
     if (o.rig && vis) {
       o.rig.mixer.timeScale = dying ? 0 : o.fx ? FXC.animK(o.rig.wrap) : c.mode === "stun" ? 0 : 1;
       stepRig(o.rig, o.grp, fdt, false);
+      poseBase(o.rig);
       if (!dying) lookAround(o.rig, fdt, c.mode);
       if (o.fx) FXC.step(o.rig.wrap, fdt);
+      poseFin(o.rig);
+      if (o.rig.look && o.rig.look.bones) o.rig.look.fin = o.rig.look.bones.map((b, i) => (o.rig.look.fin && o.rig.look.fin[i] || new THREE.Quaternion()).copy(b.quaternion));   // 12-10 n: lookAround's "not rewritten" test
       o.rig.obj.updateMatrixWorld(true); skirtStep(o.rig, (c.mode === "stun" && !o.fx) || dying ? 0 : fdt, o.grp.position.y);
       if (!o.eyeOn) attachEyes(o);
     } else if (!o.rig) o.grp.scale.y = c.mode === "stun" ? 0.85 : 1;
@@ -881,10 +1259,15 @@ function sync(api, dt) {
     const gu = O.girl.userData, lp = gu.lastGp || gp, mv = Math.hypot(gp.x - lp.x, gp.y - lp.y), gsp = mv / 100 / Math.max(fdt, 1e-3);
     gu.lastGp = { x: gp.x, y: gp.y }; dressGirl(O.girl);
     O.girl.position.copy(V(gp.x, gp.y, gp.h || 0));
-    O.girl.rotation.y = mv > 0.5 ? -Math.atan2(gp.y - lp.y, gp.x - lp.x) : -Math.atan2(p.y - gp.y, p.x - gp.x);
+    const at = gp.look || p;   // gp.look (m5): the shadow coming at her while it comes, else the player
+    O.girl.rotation.y = mv > 0.5 ? -Math.atan2(gp.y - lp.y, gp.x - lp.x) : -Math.atan2(at.y - gp.y, at.x - gp.x);
     // 12-08: mid-jump (gp.ju, story.js girlFollow) the jump clip is scrubbed by the jump's progress; waiting at the
     // edge of her light she waves the player over
-    if (gu.rig) { if (gp.ju != null) jumpRig(gu.rig, gp.ju, fdt); else stepRig(gu.rig, O.girl, fdt, gsp > 1.9 ? "run" : false, gp.wait ? "wave" : null); }
+    // 12-10 run / walk from her smoothed speed, with a gap (run above 1.9 m/s, back to walking below 1.6) so a jittery
+    // frame can't flip the clip back and forth (each flip restarts the clip and cross-fades: the odd pose pops)
+    gu.gs = gu.gs == null ? gsp : gu.gs + (gsp - gu.gs) * Math.min(1, fdt * 6);
+    gu.run = gu.run ? gu.gs > 1.6 : gu.gs > 1.9;
+    if (gu.rig) { if (gp.ju != null) jumpRig(gu.rig, gp.ju, fdt); else stepRig(gu.rig, O.girl, fdt, gu.run ? "run" : false, gp.wait ? "wave" : null); }
     O.girlLight.position.copy(V(gp.x, gp.y, 160)); O.girlLabel.position.copy(V(gp.x, gp.y, 160)); }
   if (O.girlDown) { const du = O.girlDown.userData; dressGirl(O.girlDown);   // fallen: settle into the idle pose for a second, then hold still
     if (du.rig && (du.st = (du.st || 0) + fdt) < 1) stepRig(du.rig, O.girlDown, fdt, false, null); }
@@ -948,12 +1331,12 @@ function render() {
   renderer.render(scene, camera);
 }
 window.V3 = {
-  build, sync, render, aim, dispose,
+  build, sync, render, aim, dispose, target,
   get yaw() { return yaw; }, set yaw(v) { yaw = v; },
   // 12-08: was 0.0028 / 0.0022 (too fast). sens multiplies both; V3.sens = x in the console (localStorage "ashlight.sens" sets the start value).
   // Pointer-lock can report a huge jump on one event, so a single step is clamped.
   sens: +(localStorage.getItem("ashlight.sens") || 1),
-  look(dx, dy) { const k = this.sens, c = v => L.clamp(v, -120, 120); yaw += c(dx) * 0.0012 * k; pitch = L.clamp(pitch + c(dy) * 0.001 * k, 0.05, 1.1); },
+  look(dx, dy) { const k = this.sens, c = v => L.clamp(v, -120, 120); yaw += c(dx) * 0.0009 * k; pitch = L.clamp(pitch + c(dy) * 0.00075 * k, 0.05, 1.1); },   // 12-10 l: x0.75 (was 0.0012 / 0.001)
   turn(v) { yaw += v; },
   dbgO() { return O; },
   get cam() { return camera; }, get scene() { return scene; }, get renderer() { return renderer; },   // for leveledit.js (12-03)

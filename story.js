@@ -1,4 +1,4 @@
-// 「전등을 단 아이」 main story player: chapters from data.js in order, the lab sim (lab/sim.js) for movement,
+// 「전등을 단 아이」 main story player: chapters from data.js in order, the lab sim (../lab/sim.js) for movement,
 // shadows, lamps and puzzles, a 2D canvas view with a darkness layer, dialogue with 찬성/반대/침묵 choices and
 // hidden stats (낙관 · 비관 · 현실감).
 (function () {
@@ -72,6 +72,7 @@ function objective() {
   }
   if (HALL(ch.id)) {   // 11: walk to the girl; 12: talk to her where she fell; 13: nothing
     if (cs.part === 11 && !cs.talked) { const gp = girlPos(); return gp && { x: gp.x, y: gp.y, label: "소녀" }; }
+    if (cs.part === 11 && !cs.pin) { const [x, y] = P2(ch.hallPanel.x, ch.hallPanel.y); return { x, y, label: "배전함" }; }
     if (cs.part === 12 && !cs.done) return { x: mx(ch.girlDown.x), y: my(ch.girlDown.y), label: "소녀" };
     return null;
   }
@@ -342,6 +343,8 @@ const CHS = {
     cs.took = cs.took || {}; cs.putIds = cs.putIds || {};
     for (const k of g.lv.pickups || []) if (k.kind === "fuse" && S.picks[k.id] === 0) cs.took[k.id] = 1;
     for (const e of evs) if (e.type === "put") cs.putIds[e.id] = 1;
+    // 12-10 l: the stair box stands open with its fuse showing (view3d S.openFed), so the fuse is seen burning out; it shuts once the child puts one in
+    S.openFed = { s2: !cs.putIds.s2 };
     if (evs.some(e => e.type === "caught")) {
       for (const id in cs.took) S.picks[id] = 0;
       for (const id in cs.putIds) S.slots[id] = true;
@@ -389,10 +392,17 @@ const CHS = {
   },
   m5(dt, evs) {
     const S = g.S, p = S.pl, c = S.crs[0], cd = g.lv.creatures[0];
-    if (cs.stage === 0) { c.sleep = 1; if (p.x > mx(17)) { cs.stage = 1; say([["", "그림자 하나가 불빛 가장자리까지 기어 온다."], ["소녀", "저리 가! ...팡!"]], () => {
-      fx.push({ kind: "flash", x: mx(30), y: my(16), t0: simT, dur: 0.6, r: 600 }); c.sleep = 0; c.x = mx(46); c.y = my(16); c.mode = "stun"; c.stunT = 3; cd.path = [[mx(45.5), my(16), 180]];
+    // 12-10 n: staged in order, nothing jumps: the shadow walks up to the girl on its own (the sim is kept off it with
+    // sleep), she turns to it (cs.girlLook, view3d), and only then "저리 가!" and the flash; the stun leaves it where it stands
+    if (cs.stage === 0) { c.sleep = 1; if (p.x > mx(17)) cs.stage = 1; }
+    if (cs.stage === 1) {
+      c.sleep = 1; const tx = mx(37), ty = my(16), dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy), st = Math.min(d, 75 * dt);
+      if (d > 1) { c.x += dx / d * st; c.y += dy / d * st; c.face = Math.atan2(dy, dx); }
+      cs.girlLook = { x: c.x, y: c.y };
+      if (d < 40) { cs.stage = 1.5; say([["", "그림자 하나가 불빛 가장자리까지 기어 온다."], ["소녀", "저리 가! ...팡!"]], () => {
+      fx.push({ kind: "flash", x: mx(30), y: my(16), t0: simT, dur: 0.6, r: 600 }); c.sleep = 0; c.mode = "stun"; c.stunT = 3; cd.path = [[mx(45.5), my(16), 180]];
       say([["", "소녀의 불이 확 밝아지자 그림자가 움찔 물러났다. 사라지지는 않았다. 소녀의 불이 잠깐 가물거린다."], ["", "(Q: 섬광 — 가까이 온 그림자를 잠깐 밀어낸다. 없애지는 못하고, 쓰고 나면 한동안 불이 약해진다.)"]],
-        () => { ST.unlock.flash = true; cs.stage = 2; cs.s2 = cs.t; save(); keyFloat(["q"], "(Q: 섬광 — 가까이 온 그림자를 잠깐 밀어낸다.)"); });
+        () => { ST.unlock.flash = true; cs.stage = 2; cs.girlLook = null; cs.s2 = cs.t; save(); keyFloat(["q"], "(Q: 섬광 — 가까이 온 그림자를 잠깐 밀어낸다.)"); });
     }); } }
     if (cs.stage === 2 && (evs.some(e => e.type === "stun") || cs.t - cs.s2 > 25)) { cs.stage = 3; const hitIt = evs.some(e => e.type === "stun");
       setTimeout(() => say(hitIt ? [["나", "...물러났다. 그런데 불이 약해졌어."]] : [], () => talk("m5", () => { cs.stage = 4; setFloat("", "(소녀 너머 골목으로 가면 된다.)", 4); })), hitIt ? 900 : 0); }
@@ -440,7 +450,7 @@ const CHS = {
     const p = g.S.pl;
     if (L.inZone(g, p.x, p.y)) cs.okXY = [p.x, p.y]; else if (cs.okXY) { p.x = cs.okXY[0]; p.y = cs.okXY[1]; }
     const gd = ch.girlDown;
-    if (pressed.e && near(gd.x, gd.y, 3.5) && !dlg && !cs.done) { cs.done = 1; say([["소녀", "...어두운 거, 무서워."]], hallChoice); }
+    if (pressed.e && near(gd.x, gd.y, 3.5) && !dlg && !cs.done) { cs.done = 1; hallChoice(); }   // 12-10 g: she is out cold, no line; the choice comes up at once
   },
   m14(dt) {
     const p = g.S.pl;
@@ -496,15 +506,54 @@ function runQ(dt) {
   }
 }
 // moves the shadows to the points pts (plan metres; one per shadow, repeated) over the step; they face where they go
-function crsTo(pts) {
-  let from = null;
+function crsTo(pts, px) {   // px: the points are already sim px (lampRing), not plan metres
+  let from = null, to = null;
   return (dt, k) => {
-    const S = g.S; if (!from) from = S.crs.map(c => [c.x, c.y]);
+    const S = g.S;
+    if (!from && typeof pts === "function") { from = S.crs.map(c => [c.x, c.y]); to = pts(); }   // per-shadow targets (closeIn)
+    if (!from) {   // 12-10 h: each shadow takes the nearest free spot (greedy), so they don't cross each other through the light
+      from = S.crs.map(c => [c.x, c.y]); const T = pts.map(q => px ? q : P2(...q)), used = new Set();
+      to = S.crs.map((c, i) => T[i % T.length]);
+      if (T.length >= S.crs.filter(c => c.mode !== "gone").length) {
+        const pairs = [];
+        S.crs.forEach((c, i) => { if (c.mode !== "gone") T.forEach((t, j) => pairs.push([Math.hypot(t[0] - c.x, t[1] - c.y), i, j])); });
+        pairs.sort((a, b) => a[0] - b[0]); const done = new Set();
+        for (const [, i, j] of pairs) if (!done.has(i) && !used.has(j)) { done.add(i); used.add(j); to[i] = T[j]; }
+      }
+    }
     const e = k * k * (3 - 2 * k);
     S.crs.forEach((c, i) => {
-      if (c.mode === "gone") return; const t = P2(...pts[i % pts.length]), f = from[i];
+      if (c.mode === "gone") return; const t = to[i], f = from[i];
       c.x = f[0] + (t[0] - f[0]) * e; c.y = f[1] + (t[1] - f[1]) * e;
       if (Math.hypot(t[0] - f[0], t[1] - f[1]) > 30) c.face = Math.atan2(t[1] - f[1], t[0] - f[0]);
+    });
+  };
+}
+// 12-10 d: ten spots on a circle k x the lamp's light radius round its light point (sim px), so the shadows stand along
+// the edge of the light the player sees; spots inside walls (the hall, the porch) are skipped and the ten spread over the rest
+function lampRing(id, k) {
+  const l = g.byId[id], R = l.r * k, free = [];
+  for (let i = 0; i < 72; i++) {
+    const a = i / 72 * Math.PI * 2, x = l.x + Math.cos(a) * R, y = l.y + Math.sin(a) * R;
+    if (!g.walls.some(w => x > w.x0 - 40 && x < w.x1 + 40 && y > w.y0 - 40 && y < w.y1 + 40)) free.push([x, y]);
+  }
+  if (!free.length) return [[l.x + R, l.y]];
+  return Array.from({ length: 10 }, (_, i) => free[Math.floor((i + 0.5) * free.length / 10)]);
+}
+// 12-10 i: each shadow comes straight in along its own bearing from the lamp and stops on the ring k x the light radius,
+// so the gathered ring keeps the shape they were scattered in (nobody walks across the light); a bearing that ends in a
+// wall takes the nearest free bearing. Returns a function for crsTo (targets taken when the step starts).
+function closeIn(id, k) {
+  return () => {
+    const l = g.byId[id], R = l.r * k, free = [];
+    for (let i = 0; i < 144; i++) {
+      const a = i / 144 * Math.PI * 2, x = l.x + Math.cos(a) * R, y = l.y + Math.sin(a) * R;
+      if (!g.walls.some(w => x > w.x0 - 40 && x < w.x1 + 40 && y > w.y0 - 40 && y < w.y1 + 40)) free.push(a);
+    }
+    return g.S.crs.map(c => {
+      let a = Math.atan2(c.y - l.y, c.x - l.x);
+      if (free.length) a = free.reduce((b, f) => Math.abs(L.angDiff(f, a)) < Math.abs(L.angDiff(b, a)) ? f : b, free[0]);
+      return [l.x + Math.cos(a) * R, l.y + Math.sin(a) * R];
     });
   };
 }
@@ -525,6 +574,7 @@ function hallStarted() {
   cs.girl = { x: mx(ch.girl.x), y: my(ch.girl.y), h: 0, wait: true };
   // only three wait at the dark edges at first; the rest show up when the fuse lights the square (fuseCut 5)
   g.S.crs.forEach((c, i) => { if (![2, 4, 9].includes(i)) { c._m = c.mode; c.mode = "gone"; } });
+  g.S.crs.forEach(c => { c.sleep = 1e9; });   // 12-10 h: their own AI is held for the whole chapter; only the cuts move them (crsTo)
   if (ST.stats.real >= REAL_GATE) { setFloat("나", "내 불을 켜니까 저것들이 나타났었지. 그럼 혹시...", 6); cs.q = [["do", () => lookAt(...ch.shadowsAt[9])], ["wait", 2.2], ["do", () => { cs.look = null; }]]; }
 }
 // 12: out of the blackout on the same map: everything lit again, the shadows standing round the hall front facing in,
@@ -534,11 +584,14 @@ function hallAfter() {
   cs.part = 12; cs.black = 0; cs.girl = null; cs.look = null; floats = [];
   // the fallen girl is made by view3d at build time from chapter.girlDown: redraw the same sim (lamps, shadows, player kept)
   // once, inside the blackout, with her in it
-  ch = Object.assign({}, ch, { girlDown: ch.fallAt }); V3.build(g, ch, API3);
+  // 12-10 k: she lies under the small lamp: fallAt moves by as much as the lamp was moved in the F2 editor (plan metres)
+  const inv = (f, t) => { let a = -50, b = 250; for (let i = 0; i < 50; i++) { const c = (a + b) / 2; if (f(c * 30) < t) a = c; else b = c; } return (a + b) / 2; };
+  const fall = sm._x0 === undefined ? ch.fallAt : { x: ch.fallAt.x + inv(g.lv.X, sm.x) - inv(g.lv.X, sm._x0), y: ch.fallAt.y + inv(g.lv.Y, sm.y) - inv(g.lv.Y, sm._y0) };
+  ch = Object.assign({}, ch, { girlDown: fall }); V3.build(g, ch, API3);
   for (const l of g.lv.lamps) lampSet(l.id, true);
-  const ring = ringPts(48, 31, 13, 4.5);   // 12-10: on the terrace in front of the hall (it sits on high ground now)
-  g.S.crs.forEach((c, i) => { if (c._m) { c.mode = c._m; c._m = null; } const [x, y] = P2(...ring[i % ring.length]); c.x = x; c.y = y; c.face = Math.atan2(my(30) - y, mx(46) - x); });
-  p.x = sm.x + 110; p.y = sm.y + 120; cs.okXY = [p.x, p.y]; cs.dim = 1; cs.flick = 1;
+  // 12-10 h: the shadows stay exactly where they stood round the light before the blackout (no jump, no step back)
+  g.S.crs.forEach(c => { if (c._m) { c.mode = c._m; c._m = null; } c.face = Math.atan2(sm.y - c.y, sm.x - c.x); });
+  cs.okXY = [p.x, p.y]; cs.dim = 1; cs.flick = 1;   // 12-10 d: the child stays where they put the fuse in (no jump)
   { const [gx, gy] = P2(ch.girlDown.x, ch.girlDown.y); V3.turn(L.angDiff(Math.atan2(gy - p.y, gx - p.x), V3.yaw)); }   // out of the dark facing her (the turn waits while a line is up)
   {
     cs.pin = [p.x, p.y];
@@ -556,9 +609,7 @@ function hallChoice() {
   const p = g.S.pl, sm = g.byId.small;
   cs.part = 13; cs.look = null;
   cs.pin = [p.x, p.y];
-  cs.q = [["wait", 0.6], ["do", () => { lampSet("small", false); spark(sm.x, sm.y); }], ["wait", 0.4], ["do", () => lampSet("small", true)],
-    ["wait", 2.4, crsTo(ringPts(48, 31, 9, 4))],
-    ["do", () => lookAt(ch.girlDown.x, ch.girlDown.y)], ["wait", 1.1], ["do", () => lookAt(43.5, 29)], ["wait", 1.0], ["do", () => lookAt(51, 35)], ["wait", 1.1],
+  cs.q = [["do", () => { lampSet("small", false); spark(sm.x, sm.y); }], ["wait", 0.4], ["do", () => lampSet("small", true)],   // 12-10 g: no shadow walk-in or look-around before the choice
     ["do", () => choice13(C13)]];
 }
 // every frame of 11-13: the queue, the pinned player and the turned camera, the sputtering small lamp, the girl's glare
@@ -566,8 +617,13 @@ function hallStep(dt) {
   const S = g.S, p = S.pl;
   if (cs.part === 11 && !cs.talked && cs.girl && Math.hypot(cs.girl.x - p.x, cs.girl.y - p.y) < m(6) && !dlg) {
     cs.talked = 1; cs.girl.wait = false; cs.pin = [p.x, p.y]; lookAt(ch.girl.x, ch.girl.y);
-    talk("m11a", () => say([["소녀", "아, 그리고 구슬. 이제 돌려줘."], ["", "(빛 구슬을 돌려주었다. 이제 빛을 던질 수 없다.)"], ["소녀", "저기 벽에 꽂는 데 있어. 보고 있어!"]],
-      () => { ST.unlock.throw = false; save(); cs.q = fuseCut(); }));
+    talk("m11a", () => say([["소녀", "아, 그리고 구슬. 이제 돌려줘."], ["", "(빛 구슬을 돌려주었다. 이제 빛을 던질 수 없다.)"], ["소녀", "저기 회관 벽에 꽂는 데 있어. 따라와!"]],
+      () => { ST.unlock.throw = false; save(); cs.pin = null; cs.q = girlWalk(); }));
+  }
+  // 12-10 d: the child follows her up to the panel and puts the fuse in (E); no cut moves the player
+  if (cs.part === 11 && cs.fuseWait && !dlg && pressed.e) {
+    const [px, py] = P2(ch.hallPanel.x, ch.hallPanel.y);
+    if (Math.hypot(px - p.x, py - p.y) < m(4)) { cs.fuseWait = 0; cs.pin = [p.x, p.y]; cs.girl.wait = false; floats = []; cs.q = fuseCut(); }
   }
   runQ(dt);
   if (cs.pin) { p.x = cs.pin[0]; p.y = cs.pin[1]; }
@@ -578,23 +634,58 @@ L.angDiff(Math.atan2(cs.look[1] - p.y, cs.look[0] - p.x), V3.yaw) * Math.min(1, 
   if (cs.glow && cs.girl && simT - (cs.glowT || -9) > 0.22) { cs.glowT = simT; fx.push({ kind: "flash", x: cs.girl.x, y: cs.girl.y, t0: simT, dur: 0.5, boost: cs.glow === 2 ? 3.4 : 2, lr: cs.glow === 2 ? 1300 : 900 }); }
   if (cs.boost && simT - (cs.glowT || -9) > 0.22) { cs.glowT = simT; fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.5, boost: 3, lr: 1200 }); }
 }
-// 11-2: the fuse (sheet steps 1-9; 10-11 open map 12)
+// 11-1 (12-10 d): she walks the roads to the panel at one steady walking pace and waves the child over there;
+// the child walks on their own (hallStep starts fuseCut on E at the panel)
+function girlWalk() {
+  // 12-10 j: down the middle of the two roads (data.js m11 deco paths): onto the west road, east to the junction, up to the porch
+  const at = ch.girlAt, pts = [[ch.girl.x, 64.5], [45.6, 64.5], [51.3, 64.4], [55.6, 63.8], [58.4, 63.1], [54.5, 48], [50, 31], [at.x, at.y]];
+  const dur = girlPath(pts), step = girlPath.step;
+  // 12-10 k: with the orb back she first lights the lamps on her road (D.GIRL_LIT) - thunk, thunk, thunk, one beat apart
+  // in the order she will pass them - and runs only when all are on
+  const lit = (D.GIRL_LIT || []).map(id => g.byId[id]).filter(Boolean).sort((a, b) => girlPath.closest(a.x, a.y) - girlPath.closest(b.x, b.y));
+  const pulse = () => fx.push({ kind: "flash", x: cs.girl.x, y: cs.girl.y, t0: simT, dur: 0.45, boost: 2.4, lr: 900 });
+  return [["wait", 0.4], ["do", pulse], ["wait", 0.5],
+    ...lit.flatMap(l => [["do", () => { lampSet(l.id, true); spark(l._gx || l.x, l._gy || l.y); pulse(); if (window.SFX) SFX.events(g, [{ type: "relight" }]); }], ["wait", 0.55]]),   // relight: the recorded lamp_on clip, full volume (no x: the beat shouldn't fade with distance)
+    ["wait", 0.35], ["do", () => setFloat("", "(소녀를 따라가자. 회관 배전함 앞에서 E를 누르면 퓨즈를 꽂는다.)", 7)],
+    ["wait", dur, step],
+    ["do", () => { cs.girl.wait = true; cs.fuseWait = 1; }]];
+}
+// constant speed along the waypoints (plan metres); GIRL_WALK cm/s stays well under the run clip's 190 cm/s,
+// so view3d plays the walk clip the whole way instead of flipping walk/run on frame-time noise
+const GIRL_WALK = 340;   // 12-10 j: she runs there (view3d switches to the run clip above 1.9 m/s and back under 1.6)
+function girlPath(pts) {
+  const gl = cs.girl, P = [[gl.x, gl.y], ...pts.map(q => P2(...q))], acc = [0];
+  for (let i = 1; i < P.length; i++) acc.push(acc[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  const len = acc[acc.length - 1];
+  girlPath.len = len;
+  girlPath.closest = (x, y) => {   // arc length (px) along the run where it passes closest to (x, y)
+    let best = 0, bd = Infinity;
+    for (let i = 1; i < P.length; i++) { const n = Math.max(1, Math.ceil((acc[i] - acc[i - 1]) / 20)); for (let j = 0; j <= n; j++) { const u = j / n, px = P[i - 1][0] + (P[i][0] - P[i - 1][0]) * u, py = P[i - 1][1] + (P[i][1] - P[i - 1][1]) * u, d = Math.hypot(px - x, py - y); if (d < bd) { bd = d; best = acc[i - 1] + (acc[i] - acc[i - 1]) * u; } } }
+    return best;
+  };
+  girlPath.step = (dt, k) => {
+    const s = k * len; let i = 1; while (i < P.length - 1 && acc[i] < s) i++;
+    const u = (s - acc[i - 1]) / Math.max(1e-6, acc[i] - acc[i - 1]);
+    gl.x = P[i - 1][0] + (P[i][0] - P[i - 1][0]) * u; gl.y = P[i - 1][1] + (P[i][1] - P[i - 1][1]) * u; gl.wait = false;
+  };
+  return len / GIRL_WALK;
+}
+// 11-2: the fuse (sheet steps 2-9; 10-11 open map 12); the child is at the panel, she is beside it
 function fuseCut() {
   const pn = ch.hallPanel, at = ch.girlAt, [px, py] = P2(pn.x, pn.y);
-  return [["do", () => lookAt(at.x, at.y)],
-    ["wait", 2.6, girlTo(ch.steps.x, ch.steps.y)], ["wait", 2.4, girlTo(at.x, at.y)],    // 1. up the steps to the small lamp
-    ["wait", 1.0],                                                                      // 2. the panel lid, the fuse in
+  return [["do", () => lookAt(pn.x, pn.y)],
+    ["wait", 0.6], ["do", () => { g.S.panelIn = true; }], ["wait", 0.4],                // 2. the fuse in, the panel door swings shut (view3d)
     ["do", () => spark(px, py)], ["wait", 0.45], ["do", () => spark(px, py)], ["wait", 0.6], ["do", () => spark(px, py)], ["wait", 0.7],   // 3. sparks
     ["do", () => { cs.glow = 1; setFloat("소녀", "봐! 나 엄청 밝아!", 4); }], ["wait", 1.4],   // 4. her hand on the box: head lamp and orb too bright
     ...D.HALL_LIT.flatMap(id => [["do", () => lampSet(id, true)], ["wait", 0.3]]),      // 5. the hall lights come on one by one
     ...g.S.crs.filter(c => c._m).flatMap(c => [["do", () => { c.mode = c._m; c._m = null; }], ["wait", 0.15]]),   // ...and the light shows the rest at the edges
     ["do", () => lookAt(61, 80)], ["wait", 0.5],
     ["do", () => setFloat("나", "위험해! 저것들이 와!", 4)],
-    ["wait", 5, crsTo(ringPts(48, 31, 13, 4.5))],                                       // 6. the shadows rush in from the edges
+    ["wait", 5, crsTo(closeIn("small", 1.05))],                                           // 6. the shadows rush in to the edge of the small lamp's light and stop there (12-10 h: they don't move again until the choice)
     ["do", () => { lookAt(at.x, at.y); cs.flick = 1; }], ["wait", 1.8],                   // 7. the small lamp sputters... and dies
     ["do", () => { cs.flick = 0; lampSet("small", false); }],
     ["do", () => { cs.glow = 2; setFloat("소녀", "오지 마...! 오지 마!", 4); }],       // 8. she fights with all her light; not enough
-    ["wait", 2.4, crsTo(ringPts(46.5, 30.5, 6, 4))],
+    ["wait", 2.4],                                                                      // (12-10 h: no closing in; the blackout leaves what happened to guesswork)
     ["do", () => { cs.dim = 1; }], ["wait", 1.6],                                       // 9. the child's light shakes and dims, does not go out
     ["do", () => { cs.glow = 0; cs.girl = null; for (const l of g.lv.lamps) lampSet(l.id, false); cs.black = 1; }], ["wait", 2.2],
     ["do", hallAfter]];
@@ -634,17 +725,39 @@ function pick13(c) {
 }
 const gd13 = () => ch.girlDown;
 function lightsBack() {   // 낙관 · 현실감: the hall lights ebb back to how the square started (only the big lamp)
-  return ["small", ...D.HALL_LIT].flatMap(id => [["do", () => { if (id === "small") cs.flick = 0; lampSet(id, false); }], ["wait", 0.45]]);
+  return ["small", ...D.HALL_LIT, ...D.GIRL_LIT].flatMap(id => [["do", () => { if (id === "small") cs.flick = 0; lampSet(id, false); }], ["wait", 0.45]]);
+}
+// 12-10 h: a screen-wide glitter for 맞선다: a warm white glow swells and fades over dur s (real time) while small
+// four-point sparkles twinkle all over the screen; a DOM layer over the canvas, removed at the end
+function sparkleScreen(dur) {
+  if (!document.getElementById("sparkleCss")) {
+    const st = document.createElement("style"); st.id = "sparkleCss";
+    st.textContent = "#sparkle{position:fixed;inset:0;pointer-events:none;z-index:40;overflow:hidden}" +
+      "#sparkle .glow{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 60%,rgba(255,250,225,.95),rgba(255,236,170,.55) 45%,rgba(255,220,140,0) 80%);opacity:0;animation:spkGlow var(--d) ease-in-out forwards}" +
+      "#sparkle i{position:absolute;width:var(--s);height:var(--s);margin:calc(var(--s)/-2);opacity:0;animation:spkTw var(--t) ease-in-out var(--w) infinite;" +
+      "background:radial-gradient(circle,#fff 0 12%,rgba(255,245,200,.9) 18%,rgba(255,240,180,0) 60%),linear-gradient(0deg,transparent 46%,#fff 50%,transparent 54%),linear-gradient(90deg,transparent 46%,#fff 50%,transparent 54%)}" +
+      "@keyframes spkGlow{0%{opacity:0}35%{opacity:.85}60%{opacity:1}100%{opacity:0}}" +
+      "@keyframes spkTw{0%,100%{opacity:0;transform:scale(.3) rotate(0)}50%{opacity:1;transform:scale(1) rotate(45deg)}}";
+    document.head.appendChild(st);
+  }
+  document.getElementById("sparkle")?.remove();
+  const el = document.createElement("div"); el.id = "sparkle"; el.style.setProperty("--d", dur + "s");
+  let h = '<div class="glow"></div>';
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * Math.PI * 2, r = Math.pow(Math.random(), 0.6) * 62;   // denser toward the middle
+    h += `<i style="left:${50 + Math.cos(a) * r}%;top:${55 + Math.sin(a) * r * 0.8}%;--s:${10 + Math.random() * 26}px;--t:${0.5 + Math.random() * 0.7}s;--w:${Math.random() * dur * 0.5}s"></i>`;
+  }
+  el.innerHTML = h; document.body.appendChild(el);
+  setTimeout(() => el.remove(), dur * 1000);
 }
 const exitSlope = () => [["do", () => lookAt(52, 50)], ["wait", 1.4, pinTo(52, 34)], ["wait", 2.4, pinTo(52, 50)], ["wait", 0.6], ["do", () => setTimeout(nextChapter, 0)]];   // down the steps
 function optCut() {   // 맞선다
   const gd = gd13();
   return [["wait", 1.2, pinTo(gd.x + 0.6, gd.y + 2)], ["do", () => lookAt(48, 35)],      // 1. in front of the fallen girl
     ["say", [["", "소녀 곁에 떨어진 구슬을 주워 빛을 키운다."], ["나", "더... 더 밝게!"]]],
-    ["do", () => { cs.boost = 1; }], ["wait", 1.6, crsTo(ringPts(48, 31, 16, 5))],         // 2-3. pushed back...
-    ["wait", 1.8, crsTo(ringPts(47, 31, 6, 4))],                                          // ...and more come
-    ["do", () => { cs.boost = 0; cs.off = 1; spark(g.S.pl.x, g.S.pl.y); }], ["wait", 1.0], // 4. overload: the light goes out
-    ["do", () => { g.S.crs.forEach(c => { c.mode = "gone"; }); }], ["wait", 1.6],         // 5. the shadows vanish
+    ["do", () => { cs.boost = 1; sparkleScreen(3.2); }], ["wait", 1.5],                  // 2-3. the light swells: the screen fills with glitter (12-10 h: the shadows don't move)
+    ...g.S.crs.flatMap(c => [["do", () => { c.mode = "gone"; }], ["wait", 0.08]]), ["wait", 1.0],   // 4. at the brightest they break up and scatter where they stand, one after another (view3d's death fx)
+    ["do", () => { cs.boost = 0; cs.off = 1; spark(g.S.pl.x, g.S.pl.y); }], ["wait", 1.6], // 5. overload: the light goes out
     ["say", [["나", "...꺼졌다. ...그림자도, 없어."]]],
     ...lightsBack(), ...exitSlope()];                                                     // 6. off down the slope, the orb in hand
 }
@@ -653,7 +766,7 @@ function pesCut() {   // 후드를 쓰고 숨는다
   return [["say", [["나", "......"]]],
     ["do", () => { cs.hoodOn = 1; }], ["wait", 1.0, pinTo(gd.x + 0.9, gd.y + 0.9)],       // 1-2. hood up, crouched by the girl, the light still on inside
     ["do", () => lookAt(ch.camera.x, ch.camera.y)], ["wait", 0.8],                         // 3. the red light: the camera puts every light out
-    ...["small", "ring0", "ring1", "ring2", "ring3", "win0", "awn", "flag", "win1", "big"].flatMap(id => [["do", () => { if (id === "small") cs.flick = 0; lampSet(id, false); }], ["wait", 0.35]]),
+    ...["small", "road0", "ring0", "ring1", "ring2", "ring3", "ring4", "win0", "awn", "win1", "big"].flatMap(id => [["do", () => { if (id === "small") cs.flick = 0; lampSet(id, false); }], ["wait", 0.35]]),
     ["do", () => { cs.black = 1; lookAt(51, 40); }], ["wait", 2.6, crsTo(ch.shadowsAt)],   // 4. the shadows draw back to the square's edges
     ["say", [["감시카메라", "...그래. 그렇게 있어."]]],
     ["wait", 1.4], ["do", () => setTimeout(nextChapter, 0)]];                                // 6. black, crouched, to 14
@@ -759,7 +872,8 @@ function frame(now) {
 
 // waypoint: a marker over the objective; off screen it sits on the edge as an arrow pointing toward it
 function drawWaypoint(W, H) {
-  const o = !dlg && objective(); if (!o) return;
+  const o = !dlg && objective(); if (V3.target) V3.target(o || null);   // 12-10 l: outline the thing the marker points at
+  if (!o) return;
   const p = g.S.pl;
   // follow the walkable route: the marker sits on the next corner of the path, the distance is the route length
   const key = o.label + "|" + Math.round(o.x) + "," + Math.round(o.y);
@@ -923,7 +1037,7 @@ function girlPos() {
   if (!ch || !ch.girl) return null;
   if (ch.id === "m9") return cs.girl || { x: mx(ch.girl.x), y: my(ch.girl.y) };
   if (ch.id === "m10" && ST.m10done) return null;
-  return { x: mx(ch.girl.x), y: my(ch.girl.y) };
+  return { x: mx(ch.girl.x), y: my(ch.girl.y), look: cs.girlLook || null };   // look: where she faces instead of the player (m5)
 }
 function camPos() {
   if (!ch) return null;
@@ -1135,7 +1249,8 @@ function toggleMenu() {
   menuOpen = !menuOpen; const mn = $("menu"); mn.hidden = !menuOpen;
   if (menuOpen) mn.innerHTML = `<div class="t">메뉴</div><button onclick="__story.menu()">계속하기</button><button onclick="__story.restart()">처음부터</button><button onclick="__story.retry()">이 맵 다시</button>` +
     `<div class="t2">맵 고르기 (수치는 그대로)</div><div class="grid">${D.CH.map((c, i) => `<button onclick="__story.jump(${i})">${c.n} ${c.title}</button>`).join("")}</div>` +
-    `<div class="t2">소리</div><div>${SFX.sliders()}</div><div style="margin-top:6px">음악 ${SFX.bgmButtons()}</div>`;
+    `<div class="t2">소리</div><div>${SFX.sliders()}</div><div style="margin-top:6px">음악 ${SFX.bgmButtons()}</div>` +
+    `<div class="t2">레벨 실험실</div><div class="grid">${D.CH.filter(c => c.lab).map(c => `<a href="../lab/play.html?l=${c.lab}" target="_blank">${c.n} ${c.title}</a>`).join("")}</div>`;
 }
 
 // ---------------- boot ----------------

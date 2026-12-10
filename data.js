@@ -143,35 +143,44 @@ CH.push({ id: "m10", n: "8", title: "건널목과 굴다리", sub: "전개 · �
 // after = false: only the big lamp and the small lamp are on, the shadows wait in the dark at the edges (11);
 // after = true: everything is on after the fuse, the shadows stand round the hall front (12, 13).
 // The hall lamps (win0 awn flag win1) stand for the hall windows, the porch awning light and the flagpole light.
-const HALL_LIT = ["win0", "awn", "flag", "win1", "ring0", "ring1", "ring2", "ring3"];
-// 12-10: bigger (120 x 96 m) and the hall up on high ground: a 2.5 m terrace across the north (y 0-36 m) with the hall row
-// moved 15 m east, held by a retaining wall; a 10 m flight of steps (x 47-57, y 37-45) comes down to the square below.
-// terrain: view3d lifts everything drawn inside a rect by h (ramp "s": h at the north edge down to 0 at the south edge);
-// the sim stays flat, the retaining wall and the steps' side walls keep the walk to the steps.
-const HALL_SH = [[10, 50], [28, 47], [110, 54], [61, 86], [90, 84], [104, 47], [10, 74], [110, 76], [78, 87], [36, 86]];   // 11: dark edges of the square
+const HALL_LIT = ["win0", "win1", "ring0", "ring1", "big", "ring3"];   // 12-10 d: ring2 (by the girl) and the small lamp (by the panel) are on from the start, the big lamp comes on with the fuse
+// 12-10 k: the lamps on the girl's road to the hall (west road, junction, the yard's east side): off at first; she lights
+// them one after another with the orb (story.js girlWalk), then runs
+const GIRL_LIT = ["road0", "ring4", "awn"];
+// 12-10: bigger (120 x 96 m), the hall alone (no buildings beside it) on a low hill at the north of the square.
+// terrain: view3d lifts everything drawn on it; a "hill" is flat on top over its rect and eases down to 0 over f (m) all
+// round (smoothstep), so the walk up is open on every side; the sim stays flat.
+// 12-10 b: the hilltop ends 3 m in front of the porch (y 28 -> 31); a paved path climbs to the porch from the square.
+// Just inside the west entrance, on the right: a wooden pyeongsang under a tree, where the girl waits.
+// deco: drawn by view3d (path ribbon on the ground, tree, pyeongsang); walls tagged "deco" only collide (view3d skips them).
+const HALL_SH = [[10, 50], [28, 47], [110, 54], [61, 86], [90, 84], [104, 47], [12, 86], [110, 76], [78, 87], [36, 86]];   // 11: dark edges of the square
 const hall = after => walk({ id: after ? "st12" : "st11", size: [m(120), m(96)], start: { x: m(2), y: m(64.5), cells: 1, max: 1, face: 0 },
   goal: { x: m(60), y: m(94), r: 150 },
-  terrain: [{ x0: m(0), y0: m(0), x1: m(120), y1: m(36), h: 250 }, { x0: m(47), y0: m(36), x1: m(57), y1: m(45), h: 250, ramp: "s" }],
-  // the north side is buildings (warehouse, hall, stairs, storage) on the terrace; the hill behind, the west and south
-  // edges are hedges and the east side a fence, as on the page (open country, not a walled courtyard)
-  walls: [R(0, 0, 120, 8, "hedge"), R(15, 8, 19, 15), R(34, 8, 3, 15, "low"), R(37, 8, 36, 16), R(44, 24, 16, 4), R(73, 8, 6, 16), R(79, 8, 18, 14), R(97, 8, 8, 17),
-    ...[R(0, 8, 6, 28, "hedge"), R(114, 8, 6, 28, "hedge"), R(0, 37, 6, 25, "hedge"), R(0, 67, 6, 29, "hedge"), R(6, 90, 50, 2, "hedge"), R(64, 90, 50, 2, "hedge")].map(w => w.concat([150])),   // waist-high hedges
-    R(114, 37, 2, 53, "fence"),
-    // the terrace edge: retaining wall either side of the steps, and the steps' side walls
-    ...[R(0, 36, 47, 1, "low"), R(57, 36, 63, 1, "low"), R(46, 37, 1, 8, "low"), R(57, 37, 1, 8, "low")].map(w => w.concat([290])),
-    // props from the page: zelkova and the wooden bench (SW of the square), the water barrels (by the hall's west end), the clothes bin (east of the porch)
-    R(24.2, 56.2, 3.6, 3.6, "hedge").concat([420]), R(29, 59, 5, 3, "low").concat([45]), R(34.3, 24.2, 2.2, 1, "low"), R(69, 25, 1.6, 1.4, "low")],
-  lamps: [lamp("big", 61, 66, 500, { name: "큰 가로등", h: 520, big: 1 }), lamp("small", 43.5, 29, 320, { name: "작은 가로등" }),
-    lamp("ring0", 22, 52, 380, { name: "광장 가로등" }), lamp("ring1", 100, 52, 380, { name: "광장 가로등" }), lamp("ring2", 22, 80, 380, { name: "광장 가로등" }), lamp("ring3", 100, 80, 380, { name: "광장 가로등" }),
-    lamp("win0", 40, 25.5, 300, { name: "회관 창" }), lamp("awn", 55, 29.5, 300, { name: "차양 등" }), lamp("flag", 64, 26, 260, { name: "게양대 조명" }), lamp("win1", 69, 25.5, 300, { name: "회관 창" })]
-    .map(l => HALL_LIT.includes(l.id) && !after ? Object.assign(l, { on: false }) : l),
+  terrain: [{ hill: 1, x0: m(31), y0: m(0), x1: m(79), y1: m(48), h: 200, f: m(16) }],
+  deco: [{ kind: "path", w: m(11.7), pts: [[50, 31], [54.5, 48], [58.5, 63.1], [59.5, 81.8], [60, 96]].map(([x, y]) => [m(x), m(y)]) },   // 12-10 e: south exit -> the junction -> straight up to the panel on the porch
+    { kind: "path", w: m(10.5), pts: [[0, 64.5], [45.6, 64.5], [51.3, 64.4], [55.6, 63.8], [58.4, 63.1]].map(([x, y]) => [m(x), m(y)]) },   // west entrance -> that road
+    { kind: "yard", x0: m(35), y0: m(24), x1: m(75), y1: m(48) },
+    { kind: "pyeong", x0: m(19.45), y0: m(77.45), x1: m(27.55), y1: m(85.35) },
+    { kind: "tree", x: m(15), y: m(86), r: 480, h: 760 }],
+  // the hall and its porch on the hilltop; hedges behind it and along the west and south edges, a fence east
+  walls: [R(37, 8, 36, 16), R(44, 24, 16, 4),
+    ...[R(0, 0, 26, 6, "hedge"), R(30, 0, 50, 5, "hedge"), R(84, 0, 36, 6, "hedge"), R(0, 6, 6, 56, "hedge"), R(0, 67, 6, 29, "hedge"), R(6, 90, 50, 2, "hedge"), R(64, 90, 50, 2, "hedge")].map(w => w.concat([150])),   // waist-high hedges
+    R(114, 6, 2, 84, "fence"),
+    // the pyeongsang and the tree trunk (collision only, drawn from deco); the water barrels (by the hall's west end), the clothes bin (east of the porch)
+    R(19.45, 77.45, 8.1, 7.9, "low").concat([45, "deco"]), R(14.1, 85.2, 1.8, 1.6, "low").concat([80, "deco"]), R(34.3, 24.2, 2.2, 1, "low"), R(69, 25, 1.6, 1.4, "low")],
+  // 12-10 c: placed by the user in the F2 editor (dir: which way the lamp's arm reaches, the pole behind it); flag dropped, ring4 added
+  lamps: [lamp("big", 57.6, 85.2, 500, { name: "큰 가로등", h: 520, big: 1, dir: [0.68, -0.73] }), lamp("small", 42, 32.7, 320, { name: "작은 가로등", dir: [1, 0.05] }),
+    lamp("ring0", 17.2, 18.9, 380, { name: "광장 가로등", dir: [1, 0] }), lamp("ring1", 100, 52, 380, { name: "광장 가로등" }), lamp("ring2", 14.4, 73.2, 380, { name: "광장 가로등", dir: [0, -1] }), lamp("ring3", 100, 80, 380, { name: "광장 가로등" }),
+    lamp("ring4", 69.5, 65.8, 380, { name: "광장 가로등" }), lamp("road0", 31.8, 57.4, 380, { name: "길목 가로등" }),   // 12-10 k: road0 where the user added a lamp model on the slope
+    lamp("win0", 14.6, 45.9, 300, { name: "회관 창", dir: [1, 0] }), lamp("awn", 64.4, 46.3, 300, { name: "차양 등", dir: [-0.97, 0.23] }), lamp("win1", 100.2, 25.1, 300, { name: "회관 창", dir: [-1, 0] })]
+    .map(l => (HALL_LIT.includes(l.id) || GIRL_LIT.includes(l.id)) && !after ? Object.assign(l, { on: false }) : l),
   // 11: at the dark edges of the square, facing the big lamp; 12-13: round the hall front on the terrace, facing in
   creatures: (after ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => { const a = -0.25 + i / 9 * 3.64; return [48 + Math.cos(a) * 13, 31 + Math.sin(a) * 4.5]; }) : HALL_SH)
     .map(([x, y]) => { const f = Math.atan2((after ? 30 : 66) - y, (after ? 46 : 61) - x); return { x: m(x), y: m(y), face: f, sleep: 1e9, path: [[m(x), m(y), f * 57.3]] }; }) });
 // 12-09 c: sheet rows 11-13 are one chapter on this one map (story.js cs.part 11 fuse -> 12 beside the fallen girl -> 13 choice);
 // fallAt: where she lies after the blackout (story.js hallAfter hands it to view3d as girlDown)
-CH.push({ id: "m11", n: "9", title: "슈퍼 퓨즈", sub: "절정 · 대화 · 컷신 · 선택", headlamp: true, flash: true, hood: true, girl: { x: 60, y: 67.5 }, camera: { x: 72, y: 24.4 },
-  level: hall(false), hallPanel: { x: 49.8, y: 28.4 }, girlAt: { x: 46.5, y: 29.8 }, fallAt: { x: 44.6, y: 30.4 }, steps: { x: 52, y: 46 }, shadowsAt: HALL_SH });
+CH.push({ id: "m11", n: "9", title: "슈퍼 퓨즈", sub: "절정 · 대화 · 컷신 · 선택", headlamp: true, flash: true, hood: true, girl: { x: 23.5, y: 76 }, camera: { x: 72, y: 24.4 },
+  level: hall(false), hallPanel: { x: 49.8, y: 28.4 }, girlAt: { x: 46.5, y: 29.8 }, fallAt: { x: 44.6, y: 30.4 }, steps: { x: 56, y: 50 }, shadowsAt: HALL_SH });
 // 14 — moonlight walk home
 CH.push({ id: "m14", n: "10", title: "달빛 아래", sub: "결말", headlamp: false, moon: true,
   level: walk({ id: "st14", size: [m(170), m(32)], start: { x: m(3), y: m(16), cells: 1, max: 1, face: 0 }, goal: { x: m(166), y: m(16), r: 150 },
@@ -179,5 +188,5 @@ CH.push({ id: "m14", n: "10", title: "달빛 아래", sub: "결말", headlamp: f
   windows: [[96, 8], [140, 24]] });
 CH.push({ id: "m15", n: "11", title: "귀갓길 끝", sub: "결말 · 엔딩", scene: "ending" });
 
-window.STORY = { CH, T, RL, INTRO, MEMORY, NIGHT14, HALL_LIT, m, S };
+window.STORY = { CH, T, RL, INTRO, MEMORY, NIGHT14, HALL_LIT, GIRL_LIT, m, S };
 })();

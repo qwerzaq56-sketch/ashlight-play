@@ -26,6 +26,13 @@ let on = false, ready = null, edCam = null, orbit = null, tc = null, helper = nu
 let lastBuild = null, speed0 = 1, fog0 = null, ov = null, pn = null, btn = null, undo = [], saveT = 0, rebuildT = 0, downAt = null;
 const keys = {};
 let pend = null;   // state from when a transform box got focus; pushed to undo on its first edit
+// 12-10 l: several props at once. multi = the selected rows (sel = the last one clicked). With more than one the gizmo sits on
+// pivot (an empty at their box centre) and every change of the pivot is applied to all of them (pv0: matrices at the start).
+// Groups (chap.<id>.groups: arrays of prop ids) select together on a click; Alt+click takes just the one prop.
+let multi = [], pivot = null, pv0 = null, hb = null;
+const groups = () => TOWN.chapEd().groups || [];
+const groupOf = r => r && groups().find(gr => gr.includes(r.id));
+const tgt = () => multi.length > 1 ? pivot : sel && sel.grp;
 const $ = id => document.getElementById(id);
 const ED = () => TOWN.ED;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(TOWN.EDKEY, JSON.stringify(ED())); } catch (e) {} status(); }, 150); };
@@ -59,14 +66,16 @@ function detach() {
   if (tc) { tc.detach(); if (S) S.remove(tc); }
   if (helper && S) S.remove(helper);
   if (work && S) S.remove(work);
+  if (pivot && S) S.remove(pivot);
+  if (hb && S) S.remove(hb);
   if (S && fog0) { S.fog.near = fog0[0]; S.fog.far = fog0[1]; }
 }
 function attach() {
   const S = V3.scene; if (!S) return;
-  S.add(tc); S.add(helper); S.add(work); helper.visible = false;
+  S.add(tc); S.add(helper); S.add(work); S.add(pivot); S.add(hb); helper.visible = hb.visible = false;
   fog0 = [S.fog.near, S.fog.far]; applyLook();
-  const id = sel && sel.id; sel = null;
-  if (id) setTimeout(() => select(TOWN.REG.find(r => r.id === id) || null), 0);
+  const id = sel && sel.id, ids = multi.map(r => r.id); sel = null; multi = [];
+  if (id) setTimeout(() => { const rows = ids.map(i => TOWN.REG.find(r => r.id === i)).filter(Boolean); selectSet(rows, rows.find(r => r.id === id) || rows[0] || null); }, 0);
   else select(null);
 }
 function applyLook() {
@@ -86,34 +95,55 @@ function record(r) {
   else { const old = ce.set[r.id] || {}; ce.set[r.id] = Object.assign({}, e, old.hide ? { hide: true } : {}); }
   TOWN.syncGlass(g); save();
 }
-function setHide(r, hide) {
-  const ce = TOWN.chapEd(); snap();
+function setHide(r, hide, noSnap) {
+  const ce = TOWN.chapEd(); if (!noSnap) snap();
   if (r.added) { ce.add[r.ai].hide = hide || undefined; }
   else if (hide) ce.set[r.id] = Object.assign(ce.set[r.id] || {}, { hide: true });
   else if (ce.set[r.id]) { delete ce.set[r.id].hide; if (!ce.set[r.id].pos) delete ce.set[r.id]; }
-  r.grp.visible = !hide; save(); if (hide && sel === r) select(null); panel();
+  r.grp.visible = !hide; save(); if (hide && multi.includes(r)) selectSet(multi.filter(q => q !== r)); panel();
 }
 function resetOne(r) {
   if (r.added) return;
   snap(); delete TOWN.chapEd().set[r.id];
   const b = r.grp.userData.base; TOWN.applyEdit(r.grp, b); save(); panel();
 }
-function addProp(k, pos, rot, scl) {
-  snap();
+function addProp(k, pos, rot, scl, quiet) {
+  if (!quiet) snap();
   const ce = TOWN.chapEd(), e = { k, pos: pos.map(r3), rot: (rot || [0, 0, 0]).map(r3) }; if (scl) e.scl = scl.map(r3);
   ce.add.push(e); const ai = ce.add.length - 1;
   const add = m => { V3.scene.add(m); return m; }, V0 = () => new T.Vector3();
   TOWN.prop(add, V0, k, 0, 0, 0, 0, 1, { id: "+" + k + "#" + (ai + 1), added: true, ai, edit: e }, g => {});
   save();
   // the file is loaded already for every kind in PROP, so the prop is in REG now
-  const r = TOWN.REG.find(q => q.added && q.ai === ai); if (r) select(r);
+  const r = TOWN.REG.find(q => q.added && q.ai === ai); if (r && !quiet) select(r);
+  return r;
 }
-function removeAdded(r) {
-  snap();
+function removeAdded(r, noSnap) {
+  if (!noSnap) snap();
   const ce = TOWN.chapEd(); ce.add.splice(r.ai, 1);
   V3.scene.remove(r.grp); TOWN.REG.splice(TOWN.REG.indexOf(r), 1);
-  for (const q of TOWN.REG) if (q.added && q.ai > r.ai) { q.ai--; q.id = "+" + q.k + "#" + (q.ai + 1); }
-  select(null); save();
+  const ren = {};   // added props after it are renumbered: keep their group entries pointing at them
+  for (const q of TOWN.REG) if (q.added && q.ai > r.ai) { const o = q.id; q.ai--; q.id = "+" + q.k + "#" + (q.ai + 1); ren[o] = q.id; }
+  if (ce.groups) { ce.groups = ce.groups.map(gr => gr.filter(i => i !== r.id).map(i => ren[i] || i)).filter(gr => gr.length > 1); if (!ce.groups.length) delete ce.groups; }
+  selectSet(multi.filter(q => q !== r)); save();
+}
+// several at once: hide, duplicate, delete (one undo step each)
+function eachSel(fn) { const rows = multi.slice(); if (!rows.length) return; snap(); fn(rows); panel(); }
+function hideSel() { eachSel(rows => rows.forEach(r => setHide(r, true, true))); }
+function dupSel() {
+  eachSel(rows => { const out = rows.map(r => { const g = r.grp, d = new T.Vector3(0.6, 0, 0).applyQuaternion(g.quaternion); return addProp(r.k, g.position.clone().add(d).toArray(), [g.rotation.x, g.rotation.y, g.rotation.z], g.scale.toArray(), true); }).filter(Boolean); selectSet(out); });
+}
+function delSel() { eachSel(rows => { rows.filter(r => r.added).sort((a, b) => b.ai - a.ai).forEach(r => removeAdded(r, true)); rows.filter(r => !r.added).forEach(r => setHide(r, true, true)); }); }
+function makeGroup() {
+  if (multi.length < 2) return; snap();
+  const ce = TOWN.chapEd(), ids = multi.map(r => r.id);
+  ce.groups = (ce.groups || []).map(gr => gr.filter(i => !ids.includes(i))).filter(gr => gr.length > 1).concat([ids]);
+  save(); panel();
+}
+function ungroup() {
+  const ce = TOWN.chapEd(), ids = multi.map(r => r.id); if (!ce.groups) return; snap();
+  ce.groups = ce.groups.filter(gr => !gr.some(i => ids.includes(i))); if (!ce.groups.length) delete ce.groups;
+  save(); panel();
 }
 function doUndo() {
   if (!undo.length) return;
@@ -121,24 +151,46 @@ function doUndo() {
 }
 
 // ---------- selection ----------
-function select(r) {
-  sel = r;
+// one prop (a click): its whole group comes along unless alone (Alt+click)
+function select(r, alone) {
+  const gr = !alone && groupOf(r);
+  selectSet(gr ? gr.map(i => TOWN.REG.find(q => q.id === i)).filter(q => q && q.grp.visible) : r ? [r] : [], r);
+}
+function selectSet(rows, primary) {
+  multi = rows.filter(Boolean); sel = primary && multi.includes(primary) ? primary : multi[multi.length - 1] || null; pv0 = null;
   if (!tc) return;
-  if (r) { tc.attach(r.grp); helper.setFromObject(r.grp); helper.visible = true; }
-  else { tc.detach(); helper.visible = false; }
+  if (multi.length > 1) {
+    const b = selBox(); pivot.position.copy(b.getCenter(new T.Vector3())); pivot.rotation.set(0, 0, 0); pivot.scale.set(1, 1, 1);
+    tc.attach(pivot); helper.visible = false; hb.box.copy(b); hb.visible = true;
+  } else if (sel) { tc.attach(sel.grp); helper.setFromObject(sel.grp); helper.visible = true; hb.visible = false; }
+  else { tc.detach(); helper.visible = hb.visible = false; }
   panel();
+}
+function selBox() { const b = new T.Box3(); for (const r of multi) b.expandByObject(r.grp); return b; }
+// the pivot moved / turned / scaled: the same change goes to every selected prop
+function capture() { pivot.updateMatrixWorld(true); pv0 = { inv: pivot.matrixWorld.clone().invert(), m: multi.map(r => { r.grp.updateMatrixWorld(true); return r.grp.matrixWorld.clone(); }) }; }
+function applyPivot() {
+  if (!pv0) capture();
+  pivot.updateMatrixWorld(true); const D = pivot.matrixWorld.clone().multiply(pv0.inv);
+  multi.forEach((r, i) => { const g = r.grp, w = D.clone().multiply(pv0.m[i]).premultiply(g.parent.matrixWorld.clone().invert()); w.decompose(g.position, g.quaternion, g.scale); g.updateMatrixWorld(true); record(r); });
+  hb.box.copy(selBox());
 }
 function pick(ev) {
   const rc = new T.Raycaster(), m = new T.Vector2(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
   rc.setFromCamera(m, edCam);
   const vis = TOWN.REG.filter(r => r.grp.visible && r.grp.parent), byObj = new Map(vis.map(r => [r.grp, r]));
   const hits = rc.intersectObjects(vis.map(r => r.grp), true);
-  for (const h of hits) { let o = h.object; while (o && !byObj.has(o)) o = o.parent; if (o) return select(byObj.get(o)); }
-  select(null);
+  let hit = null; for (const h of hits) { let o = h.object; while (o && !byObj.has(o)) o = o.parent; if (o) { hit = byObj.get(o); break; } }
+  if (ev.shiftKey || ev.ctrlKey) {   // add to / take out of the selection (with the group, unless Alt)
+    if (!hit) return;
+    const gr = !ev.altKey && groupOf(hit), rows = gr ? gr.map(i => TOWN.REG.find(q => q.id === i)).filter(q => q && q.grp.visible) : [hit];
+    return multi.includes(hit) ? selectSet(multi.filter(q => !rows.includes(q))) : selectSet(multi.concat(rows.filter(q => !multi.includes(q))), hit);
+  }
+  select(hit, ev.altKey);
 }
 function focus() {
-  if (!sel) return;
-  const b = new T.Box3().setFromObject(sel.grp), c = b.getCenter(new T.Vector3()), rad = Math.max(1.5, b.getSize(new T.Vector3()).length());
+  if (!multi.length) return;
+  const b = selBox(), c = b.getCenter(new T.Vector3()), rad = Math.max(1.5, b.getSize(new T.Vector3()).length());
   const d = edCam.position.clone().sub(orbit.target).normalize();
   orbit.target.copy(c); edCam.position.copy(c).addScaledVector(d, rad * 1.6);
 }
@@ -176,25 +228,28 @@ function css() {
 function status() { const el = $("le-st"); if (!el) return; const ce = TOWN.ED.chap && TOWN.ED.chap[TOWN.CHAP] || {}; const n = Object.keys(ce.set || {}).length, a = (ce.add || []).length, p = Object.keys(TOWN.ED.param || {}).length; el.textContent = `장 ${TOWN.CHAP || "-"} · 소품 ${TOWN.REG.length}개 · 고친 것 ${n} · 추가 ${a} · 바꾼 파라미터 ${p}`; }
 function panel() {
   if (!pn) return;
-  const r = sel, g = r && r.grp, ce = TOWN.chapEd();
+  const r = sel, g = tgt(), ce = TOWN.chapEd(), n = multi.length, gr = groupOf(r), inG = n > 1 && gr && gr.length === n && multi.every(q => gr.includes(q.id));
   const hid = TOWN.REG.filter(q => !q.grp.visible);
   const v3 = (pre, a, conv) => ["X", "Y", "Z"].map((ax, i) => `<input type="number" step="${pre === "r" ? 1 : pre === "s" ? 0.01 : 0.05}" data-f="${pre}${i}" value="${conv(a[i])}" title="${ax}">`).join("");
   pn.innerHTML = `
   <h4>레벨 편집 <span class="dim">(F2로 닫기)</span></h4>
   <div class="dim" id="le-st"></div>
-  <div class="dim">클릭: 고르기 · 왼쪽 끌기: 돌아보기 · 오른쪽 끌기: 옮겨 보기 · 휠: 가까이<br>W 이동 · E 회전 · R 크기 · Q 월드/로컬 · F 초점 · H 숨기기 · Ctrl+D 복제 · Ctrl+Z 되돌리기 · 방향키/PgUp·PgDn 카메라 이동(Shift 빠르게)</div>
+  <div class="dim">클릭: 고르기 · Shift/Ctrl+클릭: 더하기·빼기 · Alt+클릭: 그룹에서 하나만 · 왼쪽 끌기: 돌아보기 · 오른쪽 끌기: 옮겨 보기 · 휠: 가까이<br>Ctrl+G 그룹 · Ctrl+Shift+G 그룹 풀기 · W 이동 · E 회전 · R 크기 · Q 월드/로컬 · F 초점 · H 숨기기 · Ctrl+D 복제 · Ctrl+Z 되돌리기 · 방향키/PgUp·PgDn 카메라 이동(Shift 빠르게)</div>
   <div class="row"><label><input type="checkbox" id="le-nofog" ${$("le-nofog") && $("le-nofog").checked ? "checked" : ""}> 안개 끄기</label><label><input type="checkbox" id="le-work" ${$("le-work") && $("le-work").checked ? "checked" : ""}> 작업등</label><label><input type="checkbox" id="le-snap" ${$("le-snap") && $("le-snap").checked ? "checked" : ""}> 스냅</label></div>
   <div class="row"><button id="le-undo" ${undo.length ? "" : "disabled"}>되돌리기 Ctrl+Z (${undo.length})</button></div>
   <h4>선택</h4>
   ${r ? `
-    <div>${KO[r.k] || r.k} <span class="dim">${r.id}${r.added ? " · 추가한 것" : ce.set[r.id] ? " · 고침" : ""}</span></div>
+    ${n > 1 ? `<div>${n}개 선택 <span class="dim">${inG ? "· 그룹" : ""} · 마지막: ${KO[r.k] || r.k}</span></div>
+    <div class="row"><button id="le-grp" ${inG ? "disabled" : ""}>그룹 만들기 Ctrl+G</button><button id="le-ungrp" ${multi.some(q => groupOf(q)) ? "" : "disabled"}>그룹 풀기</button></div>
+    <div class="dim">값은 묶음 가운데 기준입니다. 하나만 고치려면 Alt+클릭.</div>`
+    : `<div>${KO[r.k] || r.k} <span class="dim">${r.id}${r.added ? " · 추가한 것" : ce.set[r.id] ? " · 고침" : ""}${gr ? " · 그룹 안(Alt+클릭으로 골랐음)" : ""}</span></div>${gr ? `<div class="row"><button id="le-ungrp">그룹 풀기</button></div>` : ""}`}
     <div class="row"><button data-m="translate" class="${tc.mode === "translate" ? "cur" : ""}">이동 W</button><button data-m="rotate" class="${tc.mode === "rotate" ? "cur" : ""}">회전 E</button><button data-m="scale" class="${tc.mode === "scale" ? "cur" : ""}">크기 R</button><button id="le-space">${tc.space === "local" ? "로컬" : "월드"} Q</button></div>
     <div class="row"><span class="l">위치</span>${v3("p", g.position.toArray(), x => r3(x))}</div>
     <div class="row"><span class="l">회전°</span>${v3("r", [g.rotation.x, g.rotation.y, g.rotation.z], deg)}</div>
     <div class="row"><span class="l">크기</span>${v3("s", g.scale.toArray(), x => r3(x))}</div>
     <div class="row"><span class="l">배율</span><input type="number" step="0.05" data-f="u" value="1" title="지금 크기에 곱하기"><button id="le-uni">곱하기</button></div>
     <div class="dim">위치 m (Y = 높이) · 회전 도 · 크기는 파일 대비 배율</div>
-    <div class="row"><button id="le-focus">초점 F</button><button id="le-dup">복제</button><button id="le-hide">숨기기 H</button>${r.added ? `<button id="le-del">삭제</button>` : `<button id="le-reset">원래대로</button>`}</div>
+    <div class="row"><button id="le-focus">초점 F</button><button id="le-dup">복제</button><button id="le-hide">숨기기 H</button>${n > 1 ? `<button id="le-del">삭제 Del</button>` : r.added ? `<button id="le-del">삭제</button>` : `<button id="le-reset">원래대로</button>`}</div>
     ${LAMPK.has(r.k) || r.k === "pole" ? `<div class="warn">가로등의 빛 · 빛기둥 · 판정 위치는 레벨 데이터(lab)를 따르므로 소품을 옮겨도 함께 움직이지 않습니다.</div>` : ""}
   ` : `<div class="dim">화면의 소품을 클릭하세요. 연석 · 창문 · 집 몸체는 묶음으로 그려서 하나씩 고를 수 없고, 아래 파라미터로 조절합니다.</div>`}
   ${hid.length ? `<div class="row"><span class="dim">숨긴 소품 ${hid.length}개</span><select id="le-hid">${hid.map(q => `<option value="${q.id}">${KO[q.k] || q.k} ${q.id}</option>`).join("")}</select><button id="le-show">보이기</button></div>` : ""}
@@ -219,11 +274,13 @@ function onPanel(ev) {
   if (id === "le-space") { tc.setSpace(tc.space === "local" ? "world" : "local"); panel(); }
   else if (id === "le-undo") doUndo();
   else if (id === "le-focus") focus();
-  else if (id === "le-dup" && r) dup(r);
-  else if (id === "le-hide" && r) setHide(r, true);
-  else if (id === "le-del" && r) removeAdded(r);
+  else if (id === "le-dup" && r) dupSel();
+  else if (id === "le-hide" && r) hideSel();
+  else if (id === "le-del" && r) delSel();
   else if (id === "le-reset" && r) resetOne(r);
-  else if (id === "le-uni" && r) { const k = +pn.querySelector('[data-f="u"]').value || 1; snap(); r.grp.scale.multiplyScalar(k); record(r); panel(); }
+  else if (id === "le-grp") makeGroup();
+  else if (id === "le-ungrp") ungroup();
+  else if (id === "le-uni" && r) { const k = +pn.querySelector('[data-f="u"]').value || 1; snap(); if (multi.length > 1) { capture(); pivot.scale.multiplyScalar(k); applyPivot(); pv0 = null; } else { r.grp.scale.multiplyScalar(k); record(r); } panel(); }
   else if (id === "le-show") { const q = TOWN.REG.find(x => x.id === $("le-hid").value); if (q) { setHide(q, false); select(q); } }
   else if (id === "le-add") { const c = orbit.target; addProp($("le-kind").value, [c.x, 0, c.z]); }
   else if (id === "le-prm0") { snap(); TOWN.ED.param = {}; save(); rebuild(); }
@@ -248,12 +305,13 @@ function onInput(ev) {
   }
   const f = t.dataset.f; if (!f || !r || f === "u") return;
   const v = +t.value; if (!isFinite(v)) return;
-  const i = +f[1], g = r.grp;
+  const i = +f[1], g = tgt(), many = multi.length > 1;
   if (pend) { undo.push(pend); if (undo.length > 60) undo.shift(); pend = null; }
+  if (many && !pv0) capture();
   if (f[0] === "p") g.position.setComponent(i, v);
   else if (f[0] === "r") g.rotation[["x", "y", "z"][i]] = v * Math.PI / 180;
   else if (f[0] === "s" && v > 0) g.scale.setComponent(i, v);
-  record(r); helper.setFromObject(g);
+  if (many) applyPivot(); else { record(r); helper.setFromObject(g); }
 }
 function dup(r) {
   const g = r.grp, d = new T.Vector3(0.6, 0, 0).applyQuaternion(g.quaternion);
@@ -320,16 +378,18 @@ function init() {
     orbit = new T.OrbitControls(edCam, ov); orbit.screenSpacePanning = false; orbit.enableDamping = false; orbit.maxPolarAngle = Math.PI * 0.495;
     tc = new T.TransformControls(edCam, ov); tc.setSize(0.9); addUniformHandle(tc);
     tc.addEventListener("dragging-changed", e => {
-      orbit.enabled = !e.value; uni = e.value && tc.mode === "scale" && tc.axis === "XYZ" && sel ? { x: ptr[0], y: ptr[1], s: sel.grp.scale.clone() } : null;
-      if (e.value) snap(); else panel();
+      orbit.enabled = !e.value; uni = e.value && tc.mode === "scale" && tc.axis === "XYZ" && sel ? { x: ptr[0], y: ptr[1], s: tgt().scale.clone() } : null;
+      if (e.value) { snap(); if (multi.length > 1) capture(); } else { pv0 = null; panel(); }
     });
     tc.addEventListener("objectChange", () => {
       if (!sel) return;
-      if (uni) sel.grp.scale.copy(uni.s).multiplyScalar(Math.exp(((ptr[0] - uni.x) - (ptr[1] - uni.y)) * 0.004));
-      record(sel); helper.setFromObject(sel.grp);
+      const g = tgt();
+      if (uni) g.scale.copy(uni.s).multiplyScalar(Math.exp(((ptr[0] - uni.x) - (ptr[1] - uni.y)) * 0.004));
+      if (multi.length > 1) applyPivot(); else { record(sel); helper.setFromObject(sel.grp); }
     });
     addEventListener("pointermove", e => { ptr[0] = e.clientX; ptr[1] = e.clientY; }, true);
     helper = new T.BoxHelper(undefined, 0x7fd0ff); helper.visible = false;
+    pivot = new T.Object3D(); hb = new T.Box3Helper(new T.Box3(), 0xffd27a); hb.visible = false;
     work = new T.AmbientLight(0xffffff, 0);
     ov.addEventListener("pointerdown", e => { downAt = [e.clientX, e.clientY, tc.axis]; });
     ov.addEventListener("pointerup", e => { if (e.button === 0 && downAt && !downAt[2] && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 5 && !tc.dragging) pick(e); downAt = null; });
@@ -338,6 +398,7 @@ function init() {
     pn.addEventListener("input", onInput); pn.addEventListener("change", onInput);
     // a transform box: keep the state from before the first keystroke, so Ctrl+Z undoes the typed value
     pn.addEventListener("focusin", e => { const f = e.target.dataset && e.target.dataset.f; pend = f && f !== "u" ? JSON.stringify(ED()) : null; });
+    pn.addEventListener("focusout", () => { pv0 = null; });
   });
   return ready;
 }
@@ -373,14 +434,15 @@ addEventListener("keydown", e => {
   if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (typing) e.target.blur(); doUndo(); return; }
   if (typing) return;
   const k = e.key.toLowerCase(); keys[k] = true;
-  if (e.ctrlKey && k === "d") { e.preventDefault(); if (sel) dup(sel); return; }
+  if (e.ctrlKey && k === "d") { e.preventDefault(); if (sel) dupSel(); return; }
+  if (e.ctrlKey && k === "g") { e.preventDefault(); if (e.shiftKey) ungroup(); else makeGroup(); return; }
   if (k.startsWith("arrow") || k === "pageup" || k === "pagedown" || k === " ") e.preventDefault();
   if (k === "w") { tc.setMode("translate"); panel(); }
   else if (k === "e") { tc.setMode("rotate"); panel(); }
   else if (k === "r") { tc.setMode("scale"); panel(); }
   else if (k === "q") { tc.setSpace(tc.space === "local" ? "world" : "local"); panel(); }
   else if (k === "f") focus();
-  else if ((k === "h" || k === "delete") && sel) { if (k === "delete" && sel.added) removeAdded(sel); else setHide(sel, true); }
+  else if ((k === "h" || k === "delete") && sel) { if (k === "delete") delSel(); else hideSel(); }
   else if (k === "escape") select(null);
 }, true);
 addEventListener("keyup", e => { if (!on) return; e.stopPropagation(); keys[e.key.toLowerCase()] = false; }, true);
@@ -389,5 +451,5 @@ addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
 css();
 btn = document.createElement("button"); btn.id = "leBtn"; btn.textContent = "레벨 편집"; btn.title = "F2";
 btn.addEventListener("click", () => toggle()); document.body.appendChild(btn);
-window.LEVEL_EDIT = { toggle, get on() { return on; }, get sel() { return sel; }, select, PARAMS };
+window.LEVEL_EDIT = { toggle, get on() { return on; }, get sel() { return sel; }, get multi() { return multi; }, select, selectSet, makeGroup, ungroup, PARAMS };
 })();
