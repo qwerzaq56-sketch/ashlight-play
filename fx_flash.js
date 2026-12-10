@@ -29,6 +29,8 @@ function scene() { try { const o = V3.dbgO(); return o && o.flash && o.flash.par
 // (the model's height differs from the sim's numbers); returns sim coordinates {x, y, h} in cm, or null
 function lamp() {
   try {
+    // 12-10: the kid's flash bursts in front of the hands (fx_kid.js) when it can say where; else the head lamp
+    const B = window.FXK && FXK.burstPoint && FXK.burstPoint(); if (B) return { x: B.x * 100, y: B.z * 100, h: B.y * 100 };
     const pl = V3.dbgO().pl; if (!pl) return null;
     let best = null, top = -1e9; const b = new THREE.Box3();
     pl.updateMatrixWorld(true);

@@ -1237,7 +1237,7 @@ function sync(api, dt) {
       const near = S.crs.some(c => c.mode !== "gone" && Math.hypot(c.x - p.x, c.y - p.y) < 500);
       // running: looks back over the shoulder while a shadow is chasing, otherwise the run picked in the debug panel
       const chased = S.crs.some(c => c.mode === "chase");
-      stepRig(ud.rig, O.pl, fdt, p.running ? (chased ? "run_look" : RUN) : false, near ? "scared" : api.weak() ? "sad" : null); ud.rig.obj.updateMatrixWorld(true);
+      stepRig(ud.rig, O.pl, fdt, p.running ? (chased ? "run_look" : RUN) : false, near ? "scared" : api.weak() ? "sad" : null); ud.rig.obj.updateMatrixWorld(true); if (window.FXK) FXK.step(ud.rig, fdt);   // fx_kid.js: flash reach / light-shot throw over the walk
       const hp = headLocal(ud.rig, O.pl); ud.bulb.position.set(hp.x, hp.y + 0.11, hp.z); ud.hood.position.set(hp.x, hp.y + 0.1, hp.z);
       ud.bulb.scale.set(0.8, 0.85, 0.8); ud.bulb.material.opacity = 0.38; ud.bulb.visible = api.lit(); ud.fil.visible = false;
     } }
