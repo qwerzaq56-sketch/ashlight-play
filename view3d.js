@@ -4,7 +4,11 @@
 (function () {
 "use strict";
 const L = window.Lab;
-const V = (x, y, z) => new THREE.Vector3(x / 100, (z || 0) / 100, y / 100);
+// 12-10: raised ground (level.terrain, set per build): every point drawn inside a rect is lifted by its h (ramp "s":
+// h at the north edge down to 0 at the south edge), so buildings, lamps, people and the camera all stand on it
+let TER = null;
+const TH = (x, y) => { if (!TER) return 0; for (const r of TER) if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) return r.ramp ? r.h * (r.y1 - y) / (r.y1 - r.y0) : r.h; return 0; };
+const V = (x, y, z) => new THREE.Vector3(x / 100, ((z || 0) + TH(x, y)) / 100, y / 100);
 const canvas = document.getElementById("gl");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -96,7 +100,7 @@ function label(text, x, y, z, opt) {
 // the old block figures stay. Both face +x in the file, like the blocks.
 // extra: Mixamo idle / run moved onto the same child rig in Blender (Tools/blender/retarget_mixamo.py, --arm-out=10 like the
 // walk), kept as motion only. nat: ground speed (m/s) at which a clip plays at 1x.
-const MODELS = { kid: { url: "models/child_walk.json", h: 1.25, clip: "ArmatureAction", nat: 1.3,
+const MODELS = { kid: { url: "models/child_walk.json", h: 1.25, clip: "ArmatureAction", nat: 1.3, plant: true,
                         extra: { idle: "models/child_idle_anim.json", run: "models/child_run_anim.json",
                                  sad: "models/child_idle_sad_anim.json", scared: "models/child_idle_scared_anim.json",
                                  run_slow: "models/child_run_slow_anim.json", run_medium: "models/child_run_medium_anim.json",
@@ -107,11 +111,12 @@ const MODELS = { kid: { url: "models/child_walk.json", h: 1.25, clip: "ArmatureA
                  // the lit girl (12-04): her Tripo mesh, rigged in Tripo studio (Mixamo names, renamed to UE names by
                  // gen/art/girl/rig/mixamo_to_ue.py), with the same Mixamo walk / idle / run retargeted onto it (make_tripo.ps1).
                  // Her file faces +z (turned in place below).
-                 girl: { url: "models/girl_walk.glb?v=1204t1", h: 1.18, meshH: true, clip: "ArmatureAction", nat: 1.1, turn: Math.PI / 2,
+                 girl: { url: "models/girl_walk.glb?v=1204t1", h: 1.18, meshH: true, plant: true, clip: "ArmatureAction", nat: 1.1, turn: Math.PI / 2,
                          extra: { idle: "models/girl_idle_anim.json?v=1204t1", run: "models/girl_run_anim.json?v=1204t1",
-                                  jump: "models/girl_jump_anim.json?v=1208j", wave: "models/girl_wave_anim.json?v=1208j" },
-                         // 12-08 jump = Mixamo "Unarmed Jump Running" (in place): 0.2 s is the crouch, 1.3 s the landing; wave = "Waving"
-                         runNat: { run: 2.07 }, jumpWin: [0.2, 1.3] },
+                                  jump: "models/girl_jump_anim.json?v=1208k2", wave: "models/girl_wave_anim.json?v=1208j" },
+                         // 12-08 jump = Mixamo "Jumping Forward" (in place, a small two-footed hop): 0.55 s crouching, 0.8 s take-off,
+                         // 1.3 s the landing dip. Its own lift is small, so the sim arc (gp.h) still lifts her. wave = "Waving" at half speed.
+                         runNat: { run: 2.07 }, jumpWin: [0.55, 1.3], clipRate: { wave: 0.5 } },
                  // layers: clips in the same file that move only their own bones (tongue_*, tentacle_*); they loop on top of the
                  // walk all the time, so the tongue and tentacles keep moving while the shadow stands
                  // skirt: the robe below the waist follows a simulated cloth net instead of the leg bones (see SK below)
@@ -448,9 +453,77 @@ function stepRig(r, grp, dt, running, mood) {
   if (want !== r.cur) { const a = r.acts[want]; a.reset(); a.play(); r.acts[r.cur].crossFadeTo(a, want === "walk" || isRun(want) ? 0.2 : 0.4, false); r.cur = want; }
   const a = r.acts[r.cur], moving = r.cur === "walk" || isRun(r.cur);
   if (sp < 0.15 && r.cur === "walk") { a.time = 0; a.timeScale = 0; }
-  else a.timeScale = !moving ? 1 : isRun(r.cur) ? Math.min(2.2, sp / ((M.runNat || {})[r.cur] || 3.2)) * (r.k === "kid" ? RUNRATE : 1) : Math.min(2.2, sp / M.nat);
+  else a.timeScale = !moving ? ((M.clipRate || {})[r.cur] || 1) : isRun(r.cur) ? Math.min(2.2, sp / ((M.runNat || {})[r.cur] || 3.2)) * (r.k === "kid" ? RUNRATE : 1) : Math.min(2.2, sp / M.nat);
   r.mixer.update(dt);
+  if (M.plant) plantRig(r, grp, dt, !moving);
   if (r.k === "kid") feet(r, grp, dt, moving && a.timeScale > 0, isRun(r.cur));
+}
+// 12-09 turning on the spot: the head turns first; past TURN.start the body follows at TURN.speed while both feet stay
+// planted (two-bone IK on thigh / calf, the foot keeps its planted heading), and a foot that ends up too twisted or too
+// far from where the stance wants it steps over in a short lifted arc, one foot at a time. Moving or jumping: the body
+// follows the sim's facing straight away and the feet are free. grp.rotation.y comes in as the sim's facing and goes
+// out as the shown body yaw (r.yaw). Lengths in metres, angles in radians.
+const TURN = { head: 1.0, start: 0.6, done: 0.04, speed: 3.2, stepTwist: 0.45, stepDist: 0.12, settle: 0.35, stepT: 0.3, lift: 0.06 };
+const IKV = [0, 1, 2, 3, 4].map(() => new THREE.Vector3()), IKQ = [0, 1, 2, 3].map(() => new THREE.Quaternion());
+function rotW(b, dq) {   // turn a bone by a world-space rotation
+  b.parent.getWorldQuaternion(IKQ[0]); b.getWorldQuaternion(IKQ[1]);
+  b.quaternion.copy(IKQ[0].invert().multiply(dq).multiply(IKQ[1])); b.updateMatrixWorld(true);
+}
+function legIK(g, T, fq) {   // thigh / calf / foot reach T (world); the foot ends with world rotation fq
+  const A = g.th.getWorldPosition(IKV[0]), B = g.ca.getWorldPosition(IKV[1]), C = g.ft.getWorldPosition(IKV[2]);
+  const l1 = A.distanceTo(B), l2 = B.distanceTo(C), d = THREE.MathUtils.clamp(T.distanceTo(A), Math.abs(l1 - l2) + 1e-4, (l1 + l2) * 0.999);
+  const ba = IKV[3].copy(A).sub(B), bc = IKV[4].copy(C).sub(B), cur = ba.angleTo(bc);
+  const want = Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
+  const n = bc.clone().cross(ba); if (n.lengthSq() > 1e-10) rotW(g.ca, IKQ[2].setFromAxisAngle(n.normalize(), cur - want));
+  g.ft.getWorldPosition(C);
+  rotW(g.th, IKQ[2].setFromUnitVectors(C.sub(A).normalize(), T.clone().sub(A).normalize()));
+  g.ft.parent.getWorldQuaternion(IKQ[3]); g.ft.quaternion.copy(IKQ[3].invert().multiply(fq)); g.ft.updateMatrixWorld(true);
+}
+function plantRig(r, grp, dt, standing) {
+  const tgt = grp.rotation.y;
+  if (r.yaw === undefined || !standing) {
+    r.yaw = r.yaw === undefined ? tgt : r.yaw + L.angDiff(tgt, r.yaw) * Math.min(1, dt * 14); r.turning = false; r.plant = null;
+  } else {
+    const e = L.angDiff(tgt, r.yaw);
+    if (!r.turning && Math.abs(e) > TURN.start) r.turning = true;
+    if (r.turning) { r.yaw += Math.sign(e) * Math.min(Math.abs(e), TURN.speed * dt); if (Math.abs(L.angDiff(tgt, r.yaw)) < TURN.done) r.turning = false; }
+  }
+  grp.rotation.y = r.yaw; grp.updateMatrixWorld(true);
+  // head: whatever the body has not turned yet, up to TURN.head, shared down the neck
+  if (!r.hd) { const bs = ["neck_01", "neck_02", "head"].map(n => r.obj.getObjectByName(n)).filter(Boolean), w = [0.25, 0.3, 0.45].slice(3 - bs.length), sw = w.reduce((a, b) => a + b, 0);
+    r.hd = { a: 0, bs, w: w.map(x => x / sw), d: bs.map(() => null), res: bs.map(() => new THREE.Quaternion()) }; }
+  const H = r.hd, hw = standing ? THREE.MathUtils.clamp(L.angDiff(tgt, r.yaw), -TURN.head, TURN.head) : 0;
+  H.a += (hw - H.a) * Math.min(1, dt * 7);
+  H.bs.forEach((b, i) => {
+    if (H.d[i] && b.quaternion.equals(H.res[i])) b.quaternion.premultiply(H.d[i].invert());   // a bone the clip doesn't key
+    H.d[i] = null; if (Math.abs(H.a) < 1e-3) return;
+    b.parent.getWorldQuaternion(IKQ[1]); IKQ[0].setFromAxisAngle(UPV, H.a * H.w[i]);
+    H.d[i] = IKQ[1].clone().invert().multiply(IKQ[0]).multiply(IKQ[1]); b.quaternion.premultiply(H.d[i]); H.res[i].copy(b.quaternion);
+  });
+  r.obj.updateMatrixWorld(true);
+  if (!standing) return;
+  if (!r.legs) r.legs = ["l", "r"].map(s => ({ th: r.obj.getObjectByName("thigh_" + s), ca: r.obj.getObjectByName("calf_" + s), ft: r.obj.getObjectByName("foot_" + s) })).filter(g => g.th && g.ca && g.ft);
+  if (r.legs.length < 2) return;
+  // where the clip puts each foot now (its "home" under the turned body), and its rotation there
+  const home = r.legs.map(g => ({ p: g.ft.getWorldPosition(new THREE.Vector3()), q: g.ft.getWorldQuaternion(new THREE.Quaternion()) }));
+  if (!r.plant) r.plant = r.legs.map((g, i) => ({ p: home[i].p.clone(), yaw: r.yaw, step: null }));
+  const P = r.plant, k = r.turning ? 1 : TURN.settle;
+  if (!P.some(f => f.step)) {   // start a step with the foot that is furthest off
+    let best = -1, bv = 1;
+    P.forEach((f, i) => { const tw = Math.abs(L.angDiff(r.yaw, f.yaw)) / (TURN.stepTwist * k), ds = Math.hypot(home[i].p.x - f.p.x, home[i].p.z - f.p.z) / (TURN.stepDist * k);
+      const v = Math.max(tw, ds); if (v > bv) { bv = v; best = i; } });
+    if (best >= 0) P[best].step = { t: 0, p0: P[best].p.clone(), y0: P[best].yaw };
+  }
+  P.forEach((f, i) => {
+    const h = home[i], T = new THREE.Vector3(f.p.x, h.p.y, f.p.z); let fy = f.yaw;
+    if (f.step) {
+      const s = f.step; s.t = Math.min(1, s.t + dt / TURN.stepT); const u = s.t * s.t * (3 - 2 * s.t);
+      T.set(s.p0.x + (h.p.x - s.p0.x) * u, h.p.y + TURN.lift * Math.sin(Math.PI * s.t), s.p0.z + (h.p.z - s.p0.z) * u);
+      fy = s.y0 + L.angDiff(r.yaw, s.y0) * u;
+      if (s.t >= 1) { f.p.copy(h.p); f.yaw = r.yaw; f.step = null; fy = r.yaw; if (r.k === "kid" && window.SFX) SFX.step(false); }
+    }
+    legIK(r.legs[i], T, IKQ[3].setFromAxisAngle(UPV, L.angDiff(fy, r.yaw)).multiply(h.q).clone());
+  });
 }
 // 12-08 a jump scrubbed by its progress u (0..1, from the crouch to the landing): MODELS[k].jumpWin is the part of
 // the jump clip (seconds) that u maps onto. Until the clip loads, the run clip frozen mid-stride stands in.
@@ -461,6 +534,7 @@ function jumpRig(r, u, dt) {
   const a = r.acts[want], d = a.getClip().duration, w = MODELS[r.k].jumpWin || [0, d];
   a.timeScale = 0; a.time = want === "jump" ? w[0] + (w[1] - w[0]) * u : d * 0.3;
   r.mixer.update(dt); r.last = null;
+  if (MODELS[r.k].plant) { r.plant = null; r.turning = false; r.yaw = r.wrap.parent ? r.wrap.parent.rotation.y : r.yaw; }
 }
 // footfalls from the animation itself: each foot's height above the ground; when it comes down into the lowest
 // quarter of its swing it is a footfall, and it must rise past the middle again before the next one counts.
@@ -497,7 +571,7 @@ function dispose() {
 
 // ---------- build one chapter ----------
 function build(game, chapter, api) {
-  dispose(); g = game; ch = chapter;
+  dispose(); g = game; ch = chapter; TER = (g.lv && g.lv.terrain || []).map(r => g.lv.X ? Object.assign({}, r, { x0: g.lv.X(r.x0), x1: g.lv.X(r.x1), y0: g.lv.Y(r.y0), y1: g.lv.Y(r.y1) }) : r);   // into the widened map's frame, like the walls
   const lv = g.lv, [W, H] = lv.size, look = api.look();
   scene = new THREE.Scene();
   const bg = look.bg;
@@ -511,6 +585,21 @@ function build(game, chapter, api) {
   if (art && TOWN.initEnv) TOWN.initEnv(renderer);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(W / 100, H / 100), art && TOWN.groundMat ? TOWN.groundMat(gt, gcol, 0x0b0a09, W, H) : new THREE.MeshLambertMaterial({ color: gcol, map: gt, emissive: art ? 0x0b0a09 : 0x0d0f15, emissiveMap: gt }));
   ground.rotation.x = -Math.PI / 2; ground.position.set(W / 200, 0, H / 200); add(ground);
+  // 12-10: raised ground: a block topped with the same ground (stone sides), a ramp drawn as a flight of steps
+  for (const r of TER || []) {
+    const w = (r.x1 - r.x0) / 100, d = (r.y1 - r.y0) / 100, h = r.h / 100, cx = (r.x0 + r.x1) / 200, z0 = r.y0 / 100;
+    if (!r.ramp) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lam(0x5e5a54)); m.position.set(cx, h / 2, z0 + d / 2); add(m);
+      // the top: the ground's own material, its UVs set to where it lies on the ground plane so the texture lines up
+      // (no texture clone: one made before the image arrives stays empty)
+      const tg = new THREE.PlaneGeometry(w, d), pa = tg.attributes.position, uv = tg.attributes.uv, zc = z0 + d / 2;
+      for (let i = 0; i < pa.count; i++) uv.setXY(i, (cx + pa.getX(i)) / (W / 100), 1 - (zc - pa.getY(i)) / (H / 100));
+      const top = new THREE.Mesh(tg, ground.material); top.rotation.x = -Math.PI / 2; top.position.set(cx, h + 0.003, zc); add(top);
+      continue;
+    }
+    const n = Math.max(4, Math.round(r.h / 17)), stone = lam(0x86817a);
+    for (let i = 0; i < n; i++) { const top = h * (n - i) / n, s = new THREE.Mesh(new THREE.BoxGeometry(w, top, d / n), stone); s.position.set(cx, top / 2, z0 + d * (i + 0.5) / n); add(s); }
+  }
   // town dressing (town3d.js): plain "wall" blocks become houses, yard walls, cars and pillars, plus poles and props
   // railway embankment: the walls across a train's band (and the blocks beside them) are a retaining wall with rails on top, not houses
   const bank = new Set();
@@ -645,7 +734,9 @@ function build(game, chapter, api) {
   { const b = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.22), lam(0x3a3f4c)); O.cam.add(b); O.camLed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), basic(0xff3030)); O.camLed.position.set(0, -0.02, 0.13); O.cam.add(O.camLed); O.camLight = new THREE.PointLight(0xff3030, 0.6, 2.5, 1.5); O.cam.add(O.camLight); }
   add(O.cam); O.cam.visible = false; O.camLabel = label("감시카메라", 0, 0, 330, { size: 0.22, color: "#ff9a9a" }); O.camLabel.visible = false;
   if (chapter.girlDown) {
-    const gd = chapter.girlDown, m = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.9, 12), lam(0x34507a)); m.rotation.z = Math.PI / 2; m.rotation.y = 0.4; m.position.copy(V(g.lv.X(gd.x * 30), g.lv.Y(gd.y * 30), 18)); add(m);
+    // 12-09: the same girl (dressGirl in update), laid on her side with her bulb out
+    const gd = chapter.girlDown, m = O.girlDown = kid(0x3f6fc0, 0xffd27a); m.rotation.z = Math.PI / 2; m.rotation.y = 0.4; m.position.copy(V(g.lv.X(gd.x * 30), g.lv.Y(gd.y * 30), 12));
+    m.userData.bulb.material.emissiveIntensity = m.userData.fil.material.emissiveIntensity = 0;
     const hd = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), lam(0x9a9ea6));   // her bulb head, gone dark
     hd.position.copy(V(g.lv.X(gd.x * 30) + 52, g.lv.Y(gd.y * 30) - 20, 16)); add(hd);
     O.downLabel = label("불 켜졌던 소녀", g.lv.X(gd.x * 30), g.lv.Y(gd.y * 30), 90, { size: 0.2, color: "#bbbbbb" });
@@ -769,12 +860,14 @@ function sync(api, dt) {
     // she faces where she walks, and the player while she stands; idle / walk / run follow her ground speed
     const gu = O.girl.userData, lp = gu.lastGp || gp, mv = Math.hypot(gp.x - lp.x, gp.y - lp.y), gsp = mv / 100 / Math.max(fdt, 1e-3);
     gu.lastGp = { x: gp.x, y: gp.y }; dressGirl(O.girl);
-    O.girl.position.copy(V(gp.x, gp.y, CLIPS.girl && CLIPS.girl.jump ? 0 : gp.h || 0));   // the jump clip lifts her pelvis itself; the sim arc is only for the fallback pose
+    O.girl.position.copy(V(gp.x, gp.y, gp.h || 0));
     O.girl.rotation.y = mv > 0.5 ? -Math.atan2(gp.y - lp.y, gp.x - lp.x) : -Math.atan2(p.y - gp.y, p.x - gp.x);
     // 12-08: mid-jump (gp.ju, story.js girlFollow) the jump clip is scrubbed by the jump's progress; waiting at the
     // edge of her light she waves the player over
     if (gu.rig) { if (gp.ju != null) jumpRig(gu.rig, gp.ju, fdt); else stepRig(gu.rig, O.girl, fdt, gsp > 1.9 ? "run" : false, gp.wait ? "wave" : null); }
     O.girlLight.position.copy(V(gp.x, gp.y, 160)); O.girlLabel.position.copy(V(gp.x, gp.y, 160)); }
+  if (O.girlDown) { const du = O.girlDown.userData; dressGirl(O.girlDown);   // fallen: settle into the idle pose for a second, then hold still
+    if (du.rig && (du.st = (du.st || 0) + fdt) < 1) stepRig(du.rig, O.girlDown, fdt, false, null); }
   const cp = api.camPos();
   O.cam.visible = O.camLabel.visible = !!cp;
   if (cp) { O.cam.position.copy(V(cp.x, cp.y, 280)); O.cam.lookAt(V(p.x, p.y, 120)); O.camLabel.position.copy(V(cp.x, cp.y, 330)); O.camLed.material.color.setHex(Math.sin(performance.now() / 260) > 0 ? 0xff3030 : 0x601010); }

@@ -68,6 +68,9 @@ const T = {
     choices: [["맞아. 다 켜자.", "그치? 역시 너는 내 편!"], ["근데, 저 불 말도 맞는 것 같아.", "에이, 걱정 마! 다 켜면 다 괜찮아질 거야!"], ["......", "대답 안 해도 알아. 너도 밝은 게 좋지?"]] },
   m10c: { who: "감시카메라", stat: "pes", lines: [["감시카메라", "그거, 어디서 났어?"], ["감시카메라", "저 아이, 오래 봤어. 늘 제일 밝은 데에만 서 있지."], ["감시카메라", "켤수록 저것들이 늘어나."]],
     choices: [["...저러다 다치겠다.", "말린다고 듣는 애였으면 좋았겠지."], ["밝은 게 뭐가 나빠.", "밝은 애들이 먼저 꺼져."], ["......", "...보면 알게 될 거야."]] },
+  // 11-1 (12-09 new draft, sheet tab 「절정~결말 상세 (11~15)」): the super fuse; silence gets no reply
+  m11a: { who: "소녀", stat: "opt", lines: [["소녀", "왔다! 기다렸어."], ["소녀", "이거 봐. 우리 아빠 거야. 슈퍼 퓨즈."], ["소녀", "아빠는 전기 고치는 사람이야. 이거면 여기 불이 다 켜진대."]],
+    choices: [["켜 보자.", "응!"], ["하지 마.", "괜찮아. 밝으면 아무것도 안 와."], ["......", ""]] },
 };
 
 const NIGHT14 = [   // map 14: one line per still moment, realism +1 each
@@ -134,21 +137,47 @@ CH.push({ id: "m9", n: "7", title: "불빛 징검다리", sub: "전개 · 퍼즐
 CH.push({ id: "m10", n: "8", title: "건널목과 굴다리", sub: "전개 · 퍼즐 (대화)", lab: "s10cross", headlamp: true, flash: true, hood: true, throw: true,
   girl: { x: 20, y: 84 }, camera: { x: 20, y: 55 },
   start: [["", "소녀는 주차장 끝 밝은 등 밑에, 감시카메라는 반대쪽 벽 위에 있다. 둘은 서로 쳐다보지 않는다."]] });
-// 11 — the battery (cutscene)
-CH.push({ id: "m11", n: "9", title: "축전지", sub: "절정 · 컷신", scene: "battery" });
-// 12 — beside the girl whose light went out
-CH.push({ id: "m12", n: "10", title: "꺼진 소녀 곁", sub: "조작 (대화)", headlamp: false, plaza: true, girlDown: { x: 30, y: 21 }, camera: { x: 30, y: 3.2 },
-  level: walk({ id: "st12", size: [m(60), m(40)], start: { x: m(9), y: m(21), cells: 0, max: 1, face: 0 }, goal: { x: m(59), y: m(20), r: 130 },
-    walls: [R(0, 0, 60, 3), R(0, 37, 60, 3), R(0, 0, 3, 40), R(57, 0, 3, 16), R(57, 24, 3, 16), R(26, 3, 8, 4)],
-    lamps: [],
-    creatures: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => { const a = i / 10 * 6.283, x = 30 + Math.cos(a) * 8, y = 21 + Math.sin(a) * 7; return { x: m(x), y: m(y), face: a + 3.14, sleep: 1e9, path: [[m(x), m(y), (a * 57.3 + 180) % 360]] }; }) }) });
-CH.push({ id: "m13", n: "11", title: "선택", sub: "절정 · 선택", scene: "choice" });
+// 11-13 (12-09 new draft) — the village hall square, one map for the three. Plan from the page 「마을회관 맵 (11~13)」
+// (10 px = 1 m): the hall on the north side with its porch, the big lamp in the middle of the square, the small lamp at
+// the porch's left corner with the control panel on the porch wall, four square lamps, the camera under the eaves.
+// after = false: only the big lamp and the small lamp are on, the shadows wait in the dark at the edges (11);
+// after = true: everything is on after the fuse, the shadows stand round the hall front (12, 13).
+// The hall lamps (win0 awn flag win1) stand for the hall windows, the porch awning light and the flagpole light.
+const HALL_LIT = ["win0", "awn", "flag", "win1", "ring0", "ring1", "ring2", "ring3"];
+// 12-10: bigger (120 x 96 m) and the hall up on high ground: a 2.5 m terrace across the north (y 0-36 m) with the hall row
+// moved 15 m east, held by a retaining wall; a 10 m flight of steps (x 47-57, y 37-45) comes down to the square below.
+// terrain: view3d lifts everything drawn inside a rect by h (ramp "s": h at the north edge down to 0 at the south edge);
+// the sim stays flat, the retaining wall and the steps' side walls keep the walk to the steps.
+const HALL_SH = [[10, 50], [28, 47], [110, 54], [61, 86], [90, 84], [104, 47], [10, 74], [110, 76], [78, 87], [36, 86]];   // 11: dark edges of the square
+const hall = after => walk({ id: after ? "st12" : "st11", size: [m(120), m(96)], start: { x: m(2), y: m(64.5), cells: 1, max: 1, face: 0 },
+  goal: { x: m(60), y: m(94), r: 150 },
+  terrain: [{ x0: m(0), y0: m(0), x1: m(120), y1: m(36), h: 250 }, { x0: m(47), y0: m(36), x1: m(57), y1: m(45), h: 250, ramp: "s" }],
+  // the north side is buildings (warehouse, hall, stairs, storage) on the terrace; the hill behind, the west and south
+  // edges are hedges and the east side a fence, as on the page (open country, not a walled courtyard)
+  walls: [R(0, 0, 120, 8, "hedge"), R(15, 8, 19, 15), R(34, 8, 3, 15, "low"), R(37, 8, 36, 16), R(44, 24, 16, 4), R(73, 8, 6, 16), R(79, 8, 18, 14), R(97, 8, 8, 17),
+    ...[R(0, 8, 6, 28, "hedge"), R(114, 8, 6, 28, "hedge"), R(0, 37, 6, 25, "hedge"), R(0, 67, 6, 29, "hedge"), R(6, 90, 50, 2, "hedge"), R(64, 90, 50, 2, "hedge")].map(w => w.concat([150])),   // waist-high hedges
+    R(114, 37, 2, 53, "fence"),
+    // the terrace edge: retaining wall either side of the steps, and the steps' side walls
+    ...[R(0, 36, 47, 1, "low"), R(57, 36, 63, 1, "low"), R(46, 37, 1, 8, "low"), R(57, 37, 1, 8, "low")].map(w => w.concat([290])),
+    // props from the page: zelkova and the wooden bench (SW of the square), the water barrels (by the hall's west end), the clothes bin (east of the porch)
+    R(24.2, 56.2, 3.6, 3.6, "hedge").concat([420]), R(29, 59, 5, 3, "low").concat([45]), R(34.3, 24.2, 2.2, 1, "low"), R(69, 25, 1.6, 1.4, "low")],
+  lamps: [lamp("big", 61, 66, 500, { name: "큰 가로등", h: 520, big: 1 }), lamp("small", 43.5, 29, 320, { name: "작은 가로등" }),
+    lamp("ring0", 22, 52, 380, { name: "광장 가로등" }), lamp("ring1", 100, 52, 380, { name: "광장 가로등" }), lamp("ring2", 22, 80, 380, { name: "광장 가로등" }), lamp("ring3", 100, 80, 380, { name: "광장 가로등" }),
+    lamp("win0", 40, 25.5, 300, { name: "회관 창" }), lamp("awn", 55, 29.5, 300, { name: "차양 등" }), lamp("flag", 64, 26, 260, { name: "게양대 조명" }), lamp("win1", 69, 25.5, 300, { name: "회관 창" })]
+    .map(l => HALL_LIT.includes(l.id) && !after ? Object.assign(l, { on: false }) : l),
+  // 11: at the dark edges of the square, facing the big lamp; 12-13: round the hall front on the terrace, facing in
+  creatures: (after ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => { const a = -0.25 + i / 9 * 3.64; return [48 + Math.cos(a) * 13, 31 + Math.sin(a) * 4.5]; }) : HALL_SH)
+    .map(([x, y]) => { const f = Math.atan2((after ? 30 : 66) - y, (after ? 46 : 61) - x); return { x: m(x), y: m(y), face: f, sleep: 1e9, path: [[m(x), m(y), f * 57.3]] }; }) });
+// 12-09 c: sheet rows 11-13 are one chapter on this one map (story.js cs.part 11 fuse -> 12 beside the fallen girl -> 13 choice);
+// fallAt: where she lies after the blackout (story.js hallAfter hands it to view3d as girlDown)
+CH.push({ id: "m11", n: "9", title: "슈퍼 퓨즈", sub: "절정 · 대화 · 컷신 · 선택", headlamp: true, flash: true, hood: true, girl: { x: 60, y: 67.5 }, camera: { x: 72, y: 24.4 },
+  level: hall(false), hallPanel: { x: 49.8, y: 28.4 }, girlAt: { x: 46.5, y: 29.8 }, fallAt: { x: 44.6, y: 30.4 }, steps: { x: 52, y: 46 }, shadowsAt: HALL_SH });
 // 14 — moonlight walk home
-CH.push({ id: "m14", n: "12", title: "달빛 아래", sub: "결말", headlamp: false, moon: true,
+CH.push({ id: "m14", n: "10", title: "달빛 아래", sub: "결말", headlamp: false, moon: true,
   level: walk({ id: "st14", size: [m(170), m(32)], start: { x: m(3), y: m(16), cells: 1, max: 1, face: 0 }, goal: { x: m(166), y: m(16), r: 150 },
     walls: townWalls(170), lamps: [lamp("e1", 10, 9.5, 230), lamp("e2", 40, 9.5, 230), lamp("e3", 70, 9.5, 230)] }),
   windows: [[96, 8], [140, 24]] });
-CH.push({ id: "m15", n: "13", title: "귀갓길 끝", sub: "결말 · 엔딩", scene: "ending" });
+CH.push({ id: "m15", n: "11", title: "귀갓길 끝", sub: "결말 · 엔딩", scene: "ending" });
 
-window.STORY = { CH, T, RL, INTRO, MEMORY, NIGHT14, m, S };
+window.STORY = { CH, T, RL, INTRO, MEMORY, NIGHT14, HALL_LIT, m, S };
 })();

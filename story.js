@@ -29,7 +29,7 @@ function chapterStartState(i) {
 }
 function unlockFor(ci) {   // jumping straight into a chapter: what the story has opened by then
   const ix = id => D.CH.findIndex(c => c.id === id);
-  ST.unlock.bear = ci > ix("m4"); ST.unlock.flash = ci > ix("m5"); ST.unlock.hood = ci > ix("m7"); ST.unlock.throw = ci > ix("m9");
+  ST.unlock.bear = ci > ix("m4"); ST.unlock.flash = ci > ix("m5"); ST.unlock.hood = ci > ix("m7"); ST.unlock.throw = ci > ix("m9") && ci <= ix("m11");   // 11-1: the orb goes back to the girl
 }
 function save() { store("ashlight_story2", { ci: ST.ci, stats: ST.stats, real: ST.real, log: ST.log, unlock: ST.unlock, m10: ST.m10, m10done: ST.m10done, m13: ST.m13, look: ST.look, at: ST.at }); }
 
@@ -49,7 +49,8 @@ const HINTS = {   // puzzle monologues (혼잣말): after some seconds, after be
   m6: [{ t: 6, text: "계단이 깜깜해. 큰 가로등을 켜야 보이겠어. 퓨즈부터 찾자." }, { ev: "fusepick", text: "배전함 A 앞엔 그림자가 셋... 윗길 끝에 배전함이 하나 더 있었지." },
         { caught: 1, text: "섬광은 잠깐뿐이야. 쓰고 나면 한동안 불이 약해져." }, { caught: 2, text: "틈 속 그림자는 고개를 돌릴 때가 있어. 그때 지나가자." }, { t: 90, text: "스위치를 넘기면 전기가 앞 등으로 넘어가. 뒤는 꺼지니까 순서대로 가자." }],
   m8: [{ t: 6, text: "대문 틈마다 뭔가 있어. 후드를 쓰면 가까이 가야 들킬 거야." }, { caught: 1, text: "틈 그림자가 벽 쪽을 볼 때 하나씩 지나가면 돼." }, { ev: "fusepick", text: "이 퓨즈, 놀이 마당 배전함에 꽂아 보자." },
-        { x: 160, y: 60, r: 14, text: "작업등 퓨즈가 두 개뿐이야. 뒤 등에서 뽑아서 앞 등에 꽂으면 되겠다." }, { caught: 3, text: "쪽문 안쪽은 밝아. 거기 숨어서 기다리자." }],
+        { x: 160, y: 60, r: 14, text: "작업등 퓨즈가 두 개뿐이야. 뒤 등에서 뽑아서 앞 등에 꽂으면 되겠다." }, { caught: 3, text: "쪽문 안쪽은 밝아. 거기 숨어서 기다리자." },
+        { caughtIn: [106, 8, 120, 46], n: 2, text: "그림자가 날 보지 않을 때 몰래 뒤따라가자." }],   // caught twice in alley B (the fuse alley)
   m9: [{ t: 8, text: "꺼진 등은 빛을 던지면 켜져. 오른쪽 버튼이나 G." }, { caught: 1, text: "켜진 등 밑은 안전해. 등과 등을 이어서 가자." }, { x: 132, y: 70, r: 10, text: "물가 등을 켜면 징검다리가 보일 거야." },
         { caught: 2, text: "빛이 터지면 그 근처 그림자가 보러 와. 그림자 가까이엔 던지지 말자." }, { t: 120, text: "켜진 등 밑에 있으면 빛이 다시 차." }],
   m10: [{ t: 12, text: "건널목으로 갈까, 굴다리로 갈까." }, { x: 108, y: 44, r: 9, text: "경고등이 꺼져 있어. 빛을 던져 볼까. 열차가 지나가고, 건너편 길의 그림자가 저쪽으로 갈 때 건너자." },
@@ -69,7 +70,12 @@ function objective() {
     const i = cs.st <= 3 ? 0 : cs.st <= 5 ? 1 : 2, l = (lv.lamps || [])[i];
     return l ? { x: l.x, y: l.y, label: "가로등" } : null;
   }
-  if (ch.id === "m12" || (ch.id === "m5" && cs.stage < 4)) return null;
+  if (HALL(ch.id)) {   // 11: walk to the girl; 12: talk to her where she fell; 13: nothing
+    if (cs.part === 11 && !cs.talked) { const gp = girlPos(); return gp && { x: gp.x, y: gp.y, label: "소녀" }; }
+    if (cs.part === 12 && !cs.done) return { x: mx(ch.girlDown.x), y: my(ch.girlDown.y), label: "소녀" };
+    return null;
+  }
+  if (ch.id === "m5" && cs.stage < 4) return null;
   const empty = (lv.slots || []).filter(o => !S.slots[o.id]);
   if (p.fuse && empty.length) return near1(empty, o => o.name ? "배전함 · " + o.name : "배전함");
   if (!p.fuse && empty.length) {
@@ -116,7 +122,7 @@ function choose(n) {
   const delta = n === 0 ? 1 : n === 1 ? -1 : 0;
   ST.stats[it.stat] += delta;
   ST.log.push({ ch: ch.id, key: it.key, pick: ["찬성", "반대", "침묵"][n], line: it.choice[n], stat: it.stat, delta });
-  dlg.items.splice(dlg.i + 1, 0, { sp: "나", text: it.choice[n] }, { sp: it.who, text: it.replies[n] });
+  dlg.items.splice(dlg.i + 1, 0, ...[{ sp: "나", text: it.choice[n] }, { sp: it.who, text: it.replies[n] }].filter(x => x.text));   // an empty reply: no answer
   dlg.i++;
 }
 function advance() {
@@ -156,7 +162,7 @@ function spreadOnce(g, cs_) {
 
 function cloneLevel(lv) { return Object.assign({}, lv, { timeLimit: 1e9, creatures: (lv.creatures || []).map(c => Object.assign({}, c, { path: c.path && c.path.map(w => w.slice()) })) }); }
 function startChapter(i) {
-  ST.ci = i; chapterStartState(i); ch = D.CH[i]; g = null; cs = { t: 0, caught: 0, hintDone: {}, rlT: {}, gazeT: 0, stage: 0, evSeen: {}, causes: {}, tipT: -99, tipSaid: {}, prog: { best: 1e9, t: 0 } };
+  ST.ci = i; chapterStartState(i); ch = D.CH[i]; g = null; cs = { t: 0, caught: 0, hintDone: {}, rlT: {}, gazeT: 0, stage: 0, evSeen: {}, causes: {}, caughtIn: {}, tipT: -99, tipSaid: {}, prog: { best: 1e9, t: 0 } };
   floats = []; fx = []; dlg = null; botDrive = null; save(); $("resume").hidden = true;
   mode = "card"; cardT = 0;
 }
@@ -188,8 +194,7 @@ function chapterStarted() {
   if (ch.id === "m9") talk("m9a", () => { ST.unlock.throw = true; keyFloat(["g", "rclick"], "(빛 구슬을 받았다. 오른쪽 버튼 또는 G: 빛 던지기 — 꺼진 등을 켜거나 그림자를 잠깐 멈춘다. 한 번에 빛 1칸.)"); save(); });
   if (ch.id === "m10") talk("m10g", () => setFloat("", "(감시카메라는 주차장 반대쪽 벽 위에 있다.)", 4));
   if (ch.id === "m14") say([["나", "...가만히 있어 보자."]]);
-  if (ch.id === "m12") say([["", "어둡다. 내 머리의 불은 꺼져 있다. 불이 없으니, 그림자도 보이지 않는다."], ["감시카메라", "봤지. 밝으면, 이렇게 돼."], ["", "(대답하지 않았다.)"]],
-    () => { keyFloat(["f"], "(F: 머리의 불 다시 켜기)"); setFloat("나", "...불, 다시 켤 수 있을까.", 6); });
+  if (HALL(ch.id)) hallStarted();
 }
 function nextChapter() {
   if (ST.ci + 1 >= D.CH.length) { mode = "end"; return; }
@@ -204,13 +209,13 @@ function finishChapter() {
 // ---------------- the per-chapter script ----------------
 function lit() {   // is the player's head lamp on (story sense)
   if (ch.id === "m1") return !!cs.lit;
-  if (ch.id === "m12") return !!cs.lit;
+  if (HALL(ch.id)) return !cs.off;
   if (ch.id === "m14") return ST.look !== "off";
   return true;
 }
 function lightR() {
   const p = g.S.pl;
-  let r = ch.id === "m1" && !cs.lit ? (cs.st >= 8 ? 55 : 150 - 40 * (cs.dk || 0)) : ch.id === "m14" ? 160 : lit() ? 340 : 55;
+  let r = ch.id === "m1" && !cs.lit ? (cs.st >= 8 ? 55 : 150 - 40 * (cs.dk || 0)) : ch.id === "m14" ? 160 : !lit() ? 55 : HALL(ch.id) && cs.boost ? 620 : HALL(ch.id) && cs.dim ? 140 : 340;
   if (p.cover) r *= 0.55;
   if (cs.weakT > 0) r *= 0.42;
   if (cs.gazeT > 0.4) r *= 0.65;
@@ -220,13 +225,12 @@ function goalLock() {   // returns a line when the goal may not be used yet
   if (ch.id === "m1" && !cs.lit) return cs.st >= 8 ? "깜깜해서 더 못 가겠어." : null;
   if (ch.id === "m5" && cs.stage < 4) return null;
   if (ch.id === "m10" && !cs.camTalked) return null;
-  if (ch.id === "m12") return cs.lit ? null : "...";
   return null;
 }
 function goalAllowed() {
   if (ch.id === "m1") return !!cs.lit;
   if (ch.id === "m5") return cs.stage >= 4;
-  if (ch.id === "m12") return false;
+  if (HALL(ch.id)) return false;   // 11-13 end by the story, not by a goal
   return true;
 }
 function near(x, y, rM) { const p = g.S.pl; return Math.hypot(p.x - mx(x), p.y - my(y)) < m(rM); }
@@ -249,6 +253,11 @@ function script(dt, evs) {
     if (e.type === "caught") {
       const why = cs.alert || "watch"; cs.causes[why] = (cs.causes[why] || 0) + 1; cs.alert = null; cs.prog = { best: 1e9, t: cs.t };
       cs.caught++;
+      // caughtIn hints: count catches inside a box (plan metres), using where the child stood the frame before the rewind
+      for (const [i, h] of (HINTS[ch.id] || []).entries()) if (h.caughtIn && cs.lastXY) {
+        const [x0, y0, x1, y1] = h.caughtIn, [px, py] = cs.lastXY;
+        if (px >= mx(x0) && px <= mx(x1) && py >= my(y0) && py <= my(y1)) cs.caughtIn[i] = (cs.caughtIn[i] || 0) + 1;
+      }
       // m7: a catch rewinds to the checkpoint and the gap shadows go back to sleep in their gaps
       if (ch.lab || ch.id === "m7") resetShadows();
     }
@@ -260,9 +269,10 @@ function script(dt, evs) {
   // hints
   for (const [i, h] of (HINTS[ch.id] || []).entries()) {
     if (cs.hintDone[i]) continue;
-    const hit = (h.t && cs.t > h.t && !h.caught && !h.ev && h.x === undefined) || (h.caught && cs.caught >= h.caught) || (h.ev && cs.evSeen[h.ev]) || (h.x !== undefined && near(h.x, h.y, h.r));
+    const hit = (h.t && cs.t > h.t && !h.caught && !h.ev && h.x === undefined) || (h.caught && cs.caught >= h.caught) || (h.ev && cs.evSeen[h.ev]) || (h.x !== undefined && near(h.x, h.y, h.r)) || (h.caughtIn && (cs.caughtIn[i] || 0) >= h.n);
     if (hit) { cs.hintDone[i] = 1; cs.lastHint = h.text; setFloat("나", h.text, 5.5); }
   }
+  cs.lastXY = [p.x, p.y];
   // realism landmarks: stand still near one for a moment (RL09 fires on stepping in)
   for (const r of ch.rl || []) {
     if (cs.rlT[r.id] === -1) continue;
@@ -423,14 +433,14 @@ const CHS = {
       save();
     }
   },
-  m12() {
-    const S = g.S;
-    if (pressed.f && !cs.lit && !dlg) {
-      cs.lit = 1; fx.push({ kind: "flash", x: S.pl.x, y: S.pl.y, t0: simT, dur: 0.7, r: 500 });
-      say([["", "딸깍. 머리의 불이 다시 켜졌다."], ["", "불을 켜는 순간, 빛이 닿는 가장자리마다 그림자들이 다시 드러난다."], ["", "그림자들이 꺼진 소녀 곁으로 다시 모여든다."]], () => nextChapter());
-    }
+  m11(dt) {
+    hallStep(dt);
+    if (cs.part !== 12) return;
+    // 12: walk only where light reaches: a step out of every lamp's light is taken back
+    const p = g.S.pl;
+    if (L.inZone(g, p.x, p.y)) cs.okXY = [p.x, p.y]; else if (cs.okXY) { p.x = cs.okXY[0]; p.y = cs.okXY[1]; }
     const gd = ch.girlDown;
-    if (pressed.e && near(gd.x, gd.y, 3.5) && !dlg) say([["불 켜졌던 소녀", "......"], ["", "대답이 없다."]]);
+    if (pressed.e && near(gd.x, gd.y, 3.5) && !dlg && !cs.done) { cs.done = 1; say([["소녀", "...어두운 거, 무서워."]], hallChoice); }
   },
   m14(dt) {
     const p = g.S.pl;
@@ -462,47 +472,203 @@ function m10After() {
 let scn = null;   // { kind, t, fx }
 function startScene(kind) {
   scn = { kind, t: 0, look: "plaza" };
-  if (kind === "battery") {
-    const pg = [
-      ["plaza", "", "마을회관 앞 광장. 커다란 축전지가 웅웅 울린다. 광장의 등이 전부 켜져 있다."],
-      ["plaza", "소녀", "봤지? 여기가 제일 밝은 데야!"],
-      ["swarm", "", "빛 가장자리마다 그림자들이 몰려든다. 섬광을 터뜨려도 잠깐 물러났다가 끝없이 다시 메운다."],
-      ["swarm", "나", "안 돼... 너무 많아."],
-      ["swarm", "소녀", "......무서워. 그러니까, 더 밝게 해야 돼."],
-      ["swarm", "", "소녀가 내 손의 빛 구슬을 돌려받아 축전지로 달려가 손을 댄다."],
-      ["bright", "", "소녀의 머리가 점점 밝아진다. 구슬의 빛이 사방으로 날아가며 날카로운 파열음을 낸다."],
-      ["flicker", "", "가로등이 빠르게 깜빡인다. 경적 소리, 가로등 깨지는 소리가 겹친다."],
-      ["swarm2", "", "그림자들이 소녀에게 몰려든다. 하나가 사라지면 다른 하나가 메운다."],
-      ["dark", "", "모든 빛이 꺼졌다. 내 머리의 불도 꺼졌다."],
-      ["fallen", "", "그림자가 걷히자, 소녀가 불이 꺼진 채 쓰러져 있다."],
-    ];
-    dlg = { items: pg.map(([look, sp, text]) => ({ sp, text, look })), i: 0, done: nextChapter };
-  }
-  if (kind === "after") { /* map 12 is a walk map */ }
-  if (kind === "choice") {
-    scn.look = "ring";
-    dlg = { items: [{ sp: "", text: "그림자들이 쓰러진 소녀를 둘러싸고 있다. 내 불빛이 닿는 데까지, 빙 둘러." }, { choice13: true }], i: 0, done: nextChapter };
-  }
   if (kind === "ending") { scn.look = "end"; endingScene(); }
 }
+
+// ---------------- 11-13: the village hall square (12-09 new draft) ----------------
+// Sheet: story sheet tab 「절정~결말 상세 (11~15)」 rows 11-13 (work notes: 「마을회관 장면 수정안 (11~13)」).
+// One walk map (data.js hall()); the cutscenes run on a queue while the sim keeps stepping (the player is pinned,
+// the camera turns to what matters, the shadows are moved by hand: their rush is staging only, not a game rule).
+// Queue steps: ["do", fn] | ["say", lines] (waits for the dialogue) | ["wait", sec, fn(dt, k 0..1)?].
+const REAL_GATE = 5;   // 현실감 기준 (12-09 사용자 결정): the 11-1 foreshadowing line and the third 13 choice
+function HALL(id) { return id === "m11"; }
+const P2 = (x, y) => [mx(x), my(y)];
+function lampSet(id, on) { const s = g.S.lamps[id]; if (!s) return; s.on = on; s.until = -1; g.S.navVer++; }
+function spark(x, y) { fx.push({ kind: "pop", x, y, t0: simT, dur: 0.5, r: 220 }); if (window.FXF) FXF.stun(x, y); }
+function runQ(dt) {
+  while (cs.q && cs.q.length && !dlg && mode === "play") {
+    const st = cs.q[0];
+    if (st[0] === "do") { cs.q.shift(); st[1](); continue; }
+    if (st[0] === "say") { cs.q.shift(); say(st[1]); return; }
+    st.t = (st.t || 0) + dt; if (st[2]) st[2](dt, Math.min(1, st.t / st[1]));
+    if (st.t < st[1]) return;
+    cs.q.shift(); dt = 0;
+  }
+}
+// moves the shadows to the points pts (plan metres; one per shadow, repeated) over the step; they face where they go
+function crsTo(pts) {
+  let from = null;
+  return (dt, k) => {
+    const S = g.S; if (!from) from = S.crs.map(c => [c.x, c.y]);
+    const e = k * k * (3 - 2 * k);
+    S.crs.forEach((c, i) => {
+      if (c.mode === "gone") return; const t = P2(...pts[i % pts.length]), f = from[i];
+      c.x = f[0] + (t[0] - f[0]) * e; c.y = f[1] + (t[1] - f[1]) * e;
+      if (Math.hypot(t[0] - f[0], t[1] - f[1]) > 30) c.face = Math.atan2(t[1] - f[1], t[0] - f[0]);
+    });
+  };
+}
+const ringPts = (cx0, cy0, rx, ry) => Array.from({ length: 10 }, (_, i) => { const a = -0.25 + i / 9 * 3.64; return [cx0 + Math.cos(a) * rx, cy0 + Math.sin(a) * ry]; });
+function girlTo(x, y) {   // the girl runs to (x, y), keeping to the lit ground is staging (she runs straight)
+  let f = null;
+  return (dt, k) => { const gl = cs.girl; if (!f) f = [gl.x, gl.y]; const [tx, ty] = P2(x, y); gl.x = f[0] + (tx - f[0]) * k; gl.y = f[1] + (ty - f[1]) * k; gl.wait = false; };
+}
+function pinTo(x, y) {   // the player walks to (x, y) under the story's control
+  let f = null;
+  return (dt, k) => { if (!f) f = cs.pin.slice(); const [tx, ty] = P2(x, y); cs.pin = [f[0] + (tx - f[0]) * k, f[1] + (ty - f[1]) * k]; };
+}
+function lookAt(x, y) { cs.look = P2(x, y); }
+// 12-09 c: one chapter (m11) on one map; cs.part 11 (the fuse) -> 12 (beside the fallen girl) -> 13 (the choice), no rebuild
+function hallStarted() {
+  g.C.catchR = -1;   // the shadows here stand and close in as staging; nobody is caught
+  cs.part = 11;
+  cs.girl = { x: mx(ch.girl.x), y: my(ch.girl.y), h: 0, wait: true };
+  // only three wait at the dark edges at first; the rest show up when the fuse lights the square (fuseCut 5)
+  g.S.crs.forEach((c, i) => { if (![2, 4, 9].includes(i)) { c._m = c.mode; c.mode = "gone"; } });
+  if (ST.stats.real >= REAL_GATE) { setFloat("나", "내 불을 켜니까 저것들이 나타났었지. 그럼 혹시...", 6); cs.q = [["do", () => lookAt(...ch.shadowsAt[9])], ["wait", 2.2], ["do", () => { cs.look = null; }]]; }
+}
+// 12: out of the blackout on the same map: everything lit again, the shadows standing round the hall front facing in,
+// the small lamp sputtering low, the child's light weak, next to the fallen girl
+function hallAfter() {
+  const p = g.S.pl, sm = g.byId.small;
+  cs.part = 12; cs.black = 0; cs.girl = null; cs.look = null; floats = [];
+  // the fallen girl is made by view3d at build time from chapter.girlDown: redraw the same sim (lamps, shadows, player kept)
+  // once, inside the blackout, with her in it
+  ch = Object.assign({}, ch, { girlDown: ch.fallAt }); V3.build(g, ch, API3);
+  for (const l of g.lv.lamps) lampSet(l.id, true);
+  const ring = ringPts(48, 31, 13, 4.5);   // 12-10: on the terrace in front of the hall (it sits on high ground now)
+  g.S.crs.forEach((c, i) => { if (c._m) { c.mode = c._m; c._m = null; } const [x, y] = P2(...ring[i % ring.length]); c.x = x; c.y = y; c.face = Math.atan2(my(30) - y, mx(46) - x); });
+  p.x = sm.x + 110; p.y = sm.y + 120; cs.okXY = [p.x, p.y]; cs.dim = 1; cs.flick = 1;
+  { const [gx, gy] = P2(ch.girlDown.x, ch.girlDown.y); V3.turn(L.angDiff(Math.atan2(gy - p.y, gx - p.x), V3.yaw)); }   // out of the dark facing her (the turn waits while a line is up)
+  {
+    cs.pin = [p.x, p.y];
+    cs.q = [["do", () => lookAt(ch.girlDown.x, ch.girlDown.y)],
+      ["say", [["", "소동이 지나가고 불이 다시 켜졌다. 소녀가 작은 가로등 아래 쓰러져 있다. 구슬은 손에서 빠져 곁 바닥에서 희미하게 빛난다."],
+        ["", "그림자들이 주위를 둘러싸고 있다. 가로등이 꺼지면 다시 덮쳐들 것 같다."]]],
+      ["do", () => lookAt(ch.camera.x, ch.camera.y)], ["wait", 0.8],
+      ["say", [["감시카메라", "봤지. 밝으면, 이렇게 돼."], ["감시카메라", "저것들은 내가 부르지 않아도 와. 빛이 부르지."]]],
+      ["do", () => { cs.pin = null; cs.look = null; setFloat("", "(빛이 닿는 곳에서만 움직일 수 있다. 소녀에게 말을 걸자.)", 6); }]];
+  }
+}
+// 13: where the player stands after talking to her: the lamp blinks hard once, the shadows close in, the child looks at
+// the girl, the lamp, the shadows; then the choice
+function hallChoice() {
+  const p = g.S.pl, sm = g.byId.small;
+  cs.part = 13; cs.look = null;
+  cs.pin = [p.x, p.y];
+  cs.q = [["wait", 0.6], ["do", () => { lampSet("small", false); spark(sm.x, sm.y); }], ["wait", 0.4], ["do", () => lampSet("small", true)],
+    ["wait", 2.4, crsTo(ringPts(48, 31, 9, 4))],
+    ["do", () => lookAt(ch.girlDown.x, ch.girlDown.y)], ["wait", 1.1], ["do", () => lookAt(43.5, 29)], ["wait", 1.0], ["do", () => lookAt(51, 35)], ["wait", 1.1],
+    ["do", () => choice13(C13)]];
+}
+// every frame of 11-13: the queue, the pinned player and the turned camera, the sputtering small lamp, the girl's glare
+function hallStep(dt) {
+  const S = g.S, p = S.pl;
+  if (cs.part === 11 && !cs.talked && cs.girl && Math.hypot(cs.girl.x - p.x, cs.girl.y - p.y) < m(6) && !dlg) {
+    cs.talked = 1; cs.girl.wait = false; cs.pin = [p.x, p.y]; lookAt(ch.girl.x, ch.girl.y);
+    talk("m11a", () => say([["소녀", "아, 그리고 구슬. 이제 돌려줘."], ["", "(빛 구슬을 돌려주었다. 이제 빛을 던질 수 없다.)"], ["소녀", "저기 벽에 꽂는 데 있어. 보고 있어!"]],
+      () => { ST.unlock.throw = false; save(); cs.q = fuseCut(); }));
+  }
+  runQ(dt);
+  if (cs.pin) { p.x = cs.pin[0]; p.y = cs.pin[1]; }
+  if (cs.hoodOn) p.cover = true;
+  if (cs.look && !HALL(ch.id)) V3.turn(   // 12-09: the hall's cuts leave the camera free (cinematic cameras come later)
+L.angDiff(Math.atan2(cs.look[1] - p.y, cs.look[0] - p.x), V3.yaw) * Math.min(1, dt * 3));
+  const sl = S.lamps.small; if (sl) { if (cs.flick && sl.on) sl.until = S.t + 2.9; else if (sl.until > 0 && !cs.flick) sl.until = -1; }
+  if (cs.glow && cs.girl && simT - (cs.glowT || -9) > 0.22) { cs.glowT = simT; fx.push({ kind: "flash", x: cs.girl.x, y: cs.girl.y, t0: simT, dur: 0.5, boost: cs.glow === 2 ? 3.4 : 2, lr: cs.glow === 2 ? 1300 : 900 }); }
+  if (cs.boost && simT - (cs.glowT || -9) > 0.22) { cs.glowT = simT; fx.push({ kind: "flash", x: p.x, y: p.y, t0: simT, dur: 0.5, boost: 3, lr: 1200 }); }
+}
+// 11-2: the fuse (sheet steps 1-9; 10-11 open map 12)
+function fuseCut() {
+  const pn = ch.hallPanel, at = ch.girlAt, [px, py] = P2(pn.x, pn.y);
+  return [["do", () => lookAt(at.x, at.y)],
+    ["wait", 2.6, girlTo(ch.steps.x, ch.steps.y)], ["wait", 2.4, girlTo(at.x, at.y)],    // 1. up the steps to the small lamp
+    ["wait", 1.0],                                                                      // 2. the panel lid, the fuse in
+    ["do", () => spark(px, py)], ["wait", 0.45], ["do", () => spark(px, py)], ["wait", 0.6], ["do", () => spark(px, py)], ["wait", 0.7],   // 3. sparks
+    ["do", () => { cs.glow = 1; setFloat("소녀", "봐! 나 엄청 밝아!", 4); }], ["wait", 1.4],   // 4. her hand on the box: head lamp and orb too bright
+    ...D.HALL_LIT.flatMap(id => [["do", () => lampSet(id, true)], ["wait", 0.3]]),      // 5. the hall lights come on one by one
+    ...g.S.crs.filter(c => c._m).flatMap(c => [["do", () => { c.mode = c._m; c._m = null; }], ["wait", 0.15]]),   // ...and the light shows the rest at the edges
+    ["do", () => lookAt(61, 80)], ["wait", 0.5],
+    ["do", () => setFloat("나", "위험해! 저것들이 와!", 4)],
+    ["wait", 5, crsTo(ringPts(48, 31, 13, 4.5))],                                       // 6. the shadows rush in from the edges
+    ["do", () => { lookAt(at.x, at.y); cs.flick = 1; }], ["wait", 1.8],                   // 7. the small lamp sputters... and dies
+    ["do", () => { cs.flick = 0; lampSet("small", false); }],
+    ["do", () => { cs.glow = 2; setFloat("소녀", "오지 마...! 오지 마!", 4); }],       // 8. she fights with all her light; not enough
+    ["wait", 2.4, crsTo(ringPts(46.5, 30.5, 6, 4))],
+    ["do", () => { cs.dim = 1; }], ["wait", 1.6],                                       // 9. the child's light shakes and dims, does not go out
+    ["do", () => { cs.glow = 0; cs.girl = null; for (const l of g.lv.lamps) lampSet(l.id, false); cs.black = 1; }], ["wait", 2.2],
+    ["do", hallAfter]];
+}
+// 13: three choices; the third shows as garbled text and opens only at REAL_GATE realism (or more), then splits in two
 const C13 = [
-  { k: "a", label: "후드를 쓰고 떠난다", tie: "pes", look: "hood",
-    lines: [["", "후드를 눌러쓰고 등을 돌린다."], ["", "배회하는 그림자들 사이를 도망치듯 빠져나간다. 그림자는 따라오지 않는다."]] },
-  { k: "b", label: "소녀의 구슬로 빛을 키운다", tie: "opt", look: "off",
-    lines: [["", "소녀 곁에 떨어진 구슬을 머리 불에 댄다. 빛이 점점 커진다. 너무 밝아서 눈이 아프다."], ["", "퍽. 과부하로 불이 꺼졌다."], ["나", "...꺼졌다. ...그림자도, 없어."], ["", "구슬을 주워 들고 일어선다."]] },
-  { k: "c-1", label: "불을 끄고, 구슬을 남기고 떠난다", tie: "pes", look: "off",
-    lines: [["", "처음으로, 내 손으로 불을 끈다."], ["", "빛이 사라지자 그림자들도 사라진다."], ["", "구슬을 소녀 곁에 내려놓고 일어선다."]] },
-  { k: "c-2", label: "불을 끄고, 구슬을 들고 떠난다", tie: "opt", look: "off",
-    lines: [["", "처음으로, 내 손으로 불을 끈다."], ["", "빛이 사라지자 그림자들도 사라진다."], ["", "구슬을 주머니에 넣고 일어선다."]] },
+  { k: "opt", label: "맞선다", tie: "opt", look: "off", orb: true },
+  { k: "pes", label: "후드를 쓰고 숨는다", tie: "pes", look: "hood" },
+  { k: "real", label: "@#$##", real: "머리의 불을 끈다" },
 ];
+const C13R = [
+  { k: "real-1", label: "구슬을 소녀 곁에 두고 간다", tie: "pes", look: "off", orb: false },
+  { k: "real-2", label: "구슬을 가져간다", tie: "opt", look: "off", orb: true },
+];
+function scramble() {   // "@#$##" until picked, then it turns into 머리의 불을 끈다 one letter at a time
+  const T = "머리의 불을 끈다", G = "@#$%&*!?";
+  if (!cs || !cs.scr) return "@#$##";
+  const now = performance.now() / 1000, n = Math.min(T.length, Math.floor((now - cs.scr) / 0.17));   // real time: the 2 s timer in choose13 waits for it
+  return T.slice(0, n) + Array.from({ length: T.length - n }, (_, i) => G[(i * 3 + Math.floor(now * 12)) % G.length]).join("");
+}
+function choice13(opts) { release(); dlg = { items: [{ choice13: opts }], i: 0 }; }
 function choose13(n) {
-  const c = C13[n], tie = ST.stats.opt === ST.stats.pes;
+  const it = dlg && dlg.items[dlg.i], c = it && it.choice13 && it.choice13[n]; if (!c || cs.scr) return;
+  if (c.real) {   // garbled until realism is high enough; picked, it unscrambles letter by letter, then plays
+    if (ST.stats.real < REAL_GATE) return;
+    cs.scr = performance.now() / 1000; setTimeout(() => { cs.scr = 0; dlg = null; cs.q = realCut(); }, 2000); return;
+  }
+  dlg = null; pick13(c);
+  if (c.k === "opt") cs.q = optCut(); else if (c.k === "pes") cs.q = pesCut(); else cs.q = realEnd(c);
+}
+function pick13(c) {
+  const tie = ST.stats.opt === ST.stats.pes;
   if (tie) ST.stats[c.tie]++;
-  ST.m13 = c.k; ST.look = c.look;
-  ST.log.push({ ch: "m13", key: "choice", pick: c.k, line: c.label, stat: tie ? c.tie : "", delta: tie ? 1 : 0 });
-  scn.look = c.look === "hood" ? "ringHood" : "ringOff";
-  dlg.items.splice(dlg.i + 1, 0, ...c.lines.map(([sp, text]) => ({ sp, text })));
-  dlg.i++; save();
+  ST.m13 = c.k; ST.look = c.look; ST.orb = !!c.orb;
+  ST.log.push({ ch: "m11", key: "choice", pick: c.k, line: c.label, stat: tie ? c.tie : "", delta: tie ? 1 : 0 });
+  save();
+}
+const gd13 = () => ch.girlDown;
+function lightsBack() {   // 낙관 · 현실감: the hall lights ebb back to how the square started (only the big lamp)
+  return ["small", ...D.HALL_LIT].flatMap(id => [["do", () => { if (id === "small") cs.flick = 0; lampSet(id, false); }], ["wait", 0.45]]);
+}
+const exitSlope = () => [["do", () => lookAt(52, 50)], ["wait", 1.4, pinTo(52, 34)], ["wait", 2.4, pinTo(52, 50)], ["wait", 0.6], ["do", () => setTimeout(nextChapter, 0)]];   // down the steps
+function optCut() {   // 맞선다
+  const gd = gd13();
+  return [["wait", 1.2, pinTo(gd.x + 0.6, gd.y + 2)], ["do", () => lookAt(48, 35)],      // 1. in front of the fallen girl
+    ["say", [["", "소녀 곁에 떨어진 구슬을 주워 빛을 키운다."], ["나", "더... 더 밝게!"]]],
+    ["do", () => { cs.boost = 1; }], ["wait", 1.6, crsTo(ringPts(48, 31, 16, 5))],         // 2-3. pushed back...
+    ["wait", 1.8, crsTo(ringPts(47, 31, 6, 4))],                                          // ...and more come
+    ["do", () => { cs.boost = 0; cs.off = 1; spark(g.S.pl.x, g.S.pl.y); }], ["wait", 1.0], // 4. overload: the light goes out
+    ["do", () => { g.S.crs.forEach(c => { c.mode = "gone"; }); }], ["wait", 1.6],         // 5. the shadows vanish
+    ["say", [["나", "...꺼졌다. ...그림자도, 없어."]]],
+    ...lightsBack(), ...exitSlope()];                                                     // 6. off down the slope, the orb in hand
+}
+function pesCut() {   // 후드를 쓰고 숨는다
+  const gd = gd13();
+  return [["say", [["나", "......"]]],
+    ["do", () => { cs.hoodOn = 1; }], ["wait", 1.0, pinTo(gd.x + 0.9, gd.y + 0.9)],       // 1-2. hood up, crouched by the girl, the light still on inside
+    ["do", () => lookAt(ch.camera.x, ch.camera.y)], ["wait", 0.8],                         // 3. the red light: the camera puts every light out
+    ...["small", "ring0", "ring1", "ring2", "ring3", "win0", "awn", "flag", "win1", "big"].flatMap(id => [["do", () => { if (id === "small") cs.flick = 0; lampSet(id, false); }], ["wait", 0.35]]),
+    ["do", () => { cs.black = 1; lookAt(51, 40); }], ["wait", 2.6, crsTo(ch.shadowsAt)],   // 4. the shadows draw back to the square's edges
+    ["say", [["감시카메라", "...그래. 그렇게 있어."]]],
+    ["wait", 1.4], ["do", () => setTimeout(nextChapter, 0)]];                                // 6. black, crouched, to 14
+}
+function realCut() {   // 머리의 불을 끈다 (unscrambled), then the two sub-choices
+  return [["say", [["나", "......"]]],
+    ["do", () => { cs.off = 1; spark(g.S.pl.x, g.S.pl.y); }], ["wait", 1.4],              // 3. the child puts out the head lamp
+    ...g.S.crs.flatMap((c, i) => [["do", () => { c.mode = "gone"; }], ["wait", 0.45]]),  // 4. they come no closer, and go one by one
+    ["wait", 1.0], ["do", () => choice13(C13R)]];
+}
+function realEnd(c) {
+  const gd = gd13();
+  return [c.k === "real-1" ? ["wait", 1.0, pinTo(gd.x + 0.5, gd.y + 0.8)] : ["wait", 0.3],
+    ["say", [["", c.k === "real-1" ? "구슬을 쓰러진 소녀 손 곁에 놓는다." : "구슬을 주머니에 넣는다."]]],
+    ...lightsBack(), ...exitSlope()];
 }
 function endingKey() { const home = ST.stats.real >= 12, opt = ST.stats.opt >= ST.stats.pes; return (home ? "home" : "lamp") + "_" + (opt ? "opt" : "pes"); }
 const ENDS = {
@@ -569,6 +735,7 @@ function frame(now) {
   if (!dlg && floats.some(f => f.keys)) floats = floats.filter(f => !(f.keys && f.keys.some(k => pressed[k])));
   cv.width = innerWidth; cv.height = innerHeight; dk.width = cv.width; dk.height = cv.height;
   if (mode === "card") cardT += dt;
+  if (mode === "play" && !menuOpen && HALL(ch.id) && dlg) V3.turn(((keys.arrowright ? 1 : 0) - (keys.arrowleft ? 1 : 0)) * 2.4 * dt);   // free look through the hall's lines
   if (mode === "play" && !dlg && !menuOpen && !(window.LOAD && LOAD.busy)) {
     V3.turn(((keys.arrowright ? 1 : 0) - (keys.arrowleft ? 1 : 0)) * 2.4 * dt);
     if (botDrive) V3.turn(L.angDiff(g.S.pl.face, V3.yaw) * Math.min(1, dt * 2.5));
@@ -644,7 +811,7 @@ function draw(dt) {
     const k = fo.ok && g.S.pl.focus === fo.id ? Math.min(1, (g.S.pl.useT || 0) / (fo.sec || 1)) : 0;
     pr.hidden = false; pr.innerHTML = fo.ok ? `<b>E</b> 누르고 있기 · ${fo.label}<div class="hold"><span style="width:${(k * 100).toFixed(1)}%"></span></div>` : `${fo.label} — ${fo.why || "지금은 못 함"}`;
   } else pr.hidden = true;
-  if (ch.girlDown && near(ch.girlDown.x, ch.girlDown.y, 3.5) && !dlg) { pr.hidden = false; pr.innerHTML = "<b>E</b> 말 걸기 · 불 켜졌던 소녀"; }
+  if (cs.part === 12 && near(ch.girlDown.x, ch.girlDown.y, 3.5) && !dlg && !cs.pin && !cs.done) { pr.hidden = false; pr.innerHTML = "<b>E</b> 말 걸기 · 불이 꺼져 가는 소녀"; }
   $("cross").hidden = !!dlg;
   fx = fx.filter(q => simT - q.t0 < q.dur);
   return;
@@ -680,7 +847,6 @@ function draw(dt) {
   // creatures (under the darkness: you only see them where there is light)
   for (let i = 0; i < g.S.crs.length; i++) {
     const c = g.S.crs[i]; if (c.mode === "gone") continue;
-    if (ch.id === "m12" && !cs.lit) continue;
     const x = X(c.x), y = Y(c.y), r = 34 * sc * 1.4, wob = Math.sin(simT * 3 + i) * 2;
     cx.fillStyle = "rgba(0,0,0,0.92)"; cx.beginPath(); cx.ellipse(x, y + wob, r, r * 1.15, 0, 0, 7); cx.fill();
     const ex = Math.cos(c.face) * r * 0.45, ey = Math.sin(c.face) * r * 0.45;
@@ -724,7 +890,7 @@ function draw(dt) {
 // within GJ.max and brings her closer she jumps there (x, y move straight, h is a parabola, ju = progress 0..1 for the
 // jump clip), else she waits at the edge. Off lit ground already (a lamp went out under her) she just walks.
 // Units are the sim's (cm). The same rule runs in anim_review.html's lava demo.
-const GJ = { follow: 150, near: 50, walk: 190, run: 400, far: 500, max: 380, minGain: 40, inset: 25, prep: 0.12, h: 45 };
+const GJ = { follow: 150, near: 50, walk: 190, run: 400, far: 500, max: 380, minGain: 40, inset: 25, prep: 0.25, h: 25 };   // 12-08: a timid two-footed hop (prep = the crouch)
 function girlFollow(dt, p) {
   const gl = cs.girl = cs.girl || { x: mx(7), y: my(77), h: 0 };
   if (gl.jump) {
@@ -746,14 +912,15 @@ function girlFollow(dt, p) {
     const lx = gl.x + ux * s, ly = gl.y + uy * s;
     if (!L.inZone(g, lx, ly)) { gap = true; continue; }
     if (gap && L.inZone(g, lx, ly, -GJ.inset)) {
-      if (Math.hypot(tx - lx, ty - ly) < gd - GJ.minGain) gl.jump = { x0: gl.x, y0: gl.y, x1: lx, y1: ly, t: 0, dur: 0.4 + s / 1000, top: GJ.h + s * 0.06 };
+      if (Math.hypot(tx - lx, ty - ly) < gd - GJ.minGain) gl.jump = { x0: gl.x, y0: gl.y, x1: lx, y1: ly, t: 0, dur: 0.3 + s / 1000, top: GJ.h + s * 0.05 };
       break;
     }
   }
   if (!gl.jump) gl.wait = true;   // no lit ground within a jump: she waits at the edge (view3d waves the player over)
 }
 function girlPos() {
-  if (!ch || !ch.girl || ch.id === "m11") return null;
+  if (ch && ch.id === "m11") return cs.girl || null;   // 11: she waits, runs to the panel, and is gone in the blackout
+  if (!ch || !ch.girl) return null;
   if (ch.id === "m9") return cs.girl || { x: mx(ch.girl.x), y: my(ch.girl.y) };
   if (ch.id === "m10" && ST.m10done) return null;
   return { x: mx(ch.girl.x), y: my(ch.girl.y) };
@@ -851,7 +1018,7 @@ const API3 = {
       M1T.fog(t.fog + (1 - t.fog) * k);
       return { bg: (mix(0x2c * sk, 0x05) << 16) | (mix(0x36 * sk, 0x06) << 8) | mix(0x52 * sk, 0x0b), hemi: t.hemi + (0.14 - t.hemi) * k, ground: 0x2a2e38, moon: t.moon * (1 - k) };
     }
-    if (id === "m12") return { bg: 0x030305, hemi: cs.lit ? 0.18 : 0.04, ground: 0x1b1e26 };
+    if (HALL(id)) return cs.black ? { bg: 0x020203, hemi: 0.03, ground: 0x1b1e26 } : { bg: 0x06070b, hemi: 0.22, ground: 0x1b1e26 };
     if (id === "m14") return { bg: 0x121a2c, hemi: 0.42, ground: 0x2a3040, moon: 0.4 };
     return { bg: 0x06070b, hemi: 0.3, ground: 0x1b1e26 };
   },
@@ -859,10 +1026,10 @@ const API3 = {
   winOff() { return ch.id === "m1" ? (cs.st >= 3 ? 1 : Math.min(1, (cs.dk || 0) * 1.05)) : 0; },   // share of the town's lit windows gone dark
   goalAllowed() { return goalAllowed(); },
   lightR() { return lightR(); },
-  showShadows() { return !(ch.id === "m12" && !cs.lit); },
+  showShadows() { return true; },
   hooded() { return !!g.S.pl.cover || (ch.id === "m14" && ST.look === "hood"); },
   lit() { return lit(); },
-  weak() { return cs.weakT > 0; },
+  weak() { return cs.weakT > 0 || (HALL(ch.id) && !!cs.dim && !cs.boost); },   // 11-13: the child's light shakes, weak but not out
   girlPos() { return girlPos(); },
   camPos() { return camPos(); },
   rlSeen(id) { return cs.rlT[id] === -1; },
@@ -895,14 +1062,18 @@ function drawUI() {
   // dialogue
   const box = $("dlg");
   const it = dlg && dlg.items[dlg.i];
-  const key = it ? dlg.i + ":" + (it.text || "") + (it.choice ? "c" : "") + (it.choice13 ? "c13" : "") : "";
+  const scr = it && it.choice13 ? scramble() : "";
+  const key = it ? dlg.i + ":" + (it.text || "") + (it.choice ? "c" : "") + (it.choice13 ? "c13" + it.choice13.length + scr : "") : "";
   if (key !== lastDlgKey) {
     lastDlgKey = key;
     if (!it) { box.hidden = true; if (window.SFX) SFX.voice(null); }
     else {
       box.hidden = false;
       if (it.choice) box.innerHTML = it.choice.map((c, i) => `<button data-c="${i}"><b>${i + 1}</b> ${c}</button>`).join("");
-      else if (it.choice13) box.innerHTML = `<div class="q">어떻게 할까.</div>` + C13.map((c, i) => `<button data-c="${i}"><b>${i + 1}</b> ${c.label}</button>`).join("");
+      else if (it.choice13) box.innerHTML = `<div class="q">어떻게 할까.</div>` + it.choice13.map((c, i) => {   // the garbled third: dim and dead below REAL_GATE
+        const off = c.real && ST.stats.real < REAL_GATE, t = c.real ? scr : c.label;
+        return `<button data-c="${i}"${off ? ` disabled style="opacity:.35;cursor:default"` : ""}><b>${i + 1}</b> ${t}</button>`;
+      }).join("");
       else { if (window.SFX) SFX.voice(it.sp, it.text); box.innerHTML = (it.sp ? `<div class="sp" style="color:${SPCOL[it.sp] || "#ddd"}">${it.sp}</div>` : "") + `<div class="tx ${it.sp ? "" : "nar"}">${it.text}</div><div class="more">▼</div>`; }
     }
   }
@@ -917,7 +1088,7 @@ function drawUI() {
     if (ST.unlock.flash) keysOn.push(["Q", cs.weakT > 0 ? `섬광 (약해짐 ${Math.ceil(cs.weakT)}초)` : "섬광"]);
     if (ST.unlock.hood && g.lv.allowCover) keysOn.push(["C", cs.hood ? "후드 벗기" : "후드"]);
     if (ST.unlock.throw && g.lv.allowShoot) keysOn.push(["우클릭 · G", "빛 던지기"]);
-    if (((ch.id === "m1" && cs.st >= 9) || ch.id === "m12") && !cs.lit) keysOn.push(["F", "불 켜기"]);
+    if (ch.id === "m1" && cs.st >= 9 && !cs.lit) keysOn.push(["F", "불 켜기"]);
     if (ST.unlock.bear) keysOn.push(["B", "곰인형"]);
     let amb = "";
     if (ch.id === "m1" && cs.st >= 8) amb = cs.lit ? "풀벌레 소리가 잦아들었다." : "귀뚤귀뚤... 귀뚜라미 소리가 시끄럽다.";
