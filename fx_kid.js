@@ -73,6 +73,8 @@ function crackTex(seed) {
     for (let i = 0, m = 5 + Math.floor(rnd() * 3); i < m; i++) bolt(h, h, rnd() * 6.283, h * (0.55 + rnd() * 0.25), 2.2); });
 }
 function init() {
+  // 12-14: every chapter builds a new scene (view3d build): start over in it, or everything here is drawn into the old, dropped one
+  if (S && window.V3 && V3.scene && S.scene !== V3.scene) { S = null; st.reach = st.cast = st.fl = st.sh = st.fp = null; }
   if (S || !window.V3 || !V3.scene) return !!S;
   const scene = V3.scene, map = tex();
   const mk = (m = map) => { const s = new T.Sprite(new T.SpriteMaterial({ map: m, color: CFG.col, blending: T.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.visible = false; s.renderOrder = 100; scene.add(s); return s; };   // after the kid's see-through coat pass, which would paint over it

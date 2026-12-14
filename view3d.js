@@ -294,6 +294,18 @@ function skirtStep(r, dt, groundY) {
   const floorY = groundY + 0.01, G = 9.8 * SK.grav / 3600, FL = SK.flutter * (0.25 + spd) * 4 / 3600, TW = SK.twist >= 180 ? 0 : SK.twist * Math.PI / 180;
   const legs = s.legs.map(L => L.map(b => b.getWorldPosition(new THREE.Vector3())));
   s.acc = Math.min(s.acc + dt, 4 / 60);
+  // 12-14: the targets (E) and the legs hold still within a frame, so what the solver needs of them is worked out once
+  // here instead of in every iteration, and the inner loops run on plain numbers (same result, no garbage)
+  const nl = B.links.length, EL = s.EL || (s.EL = new Float64Array(nl)), ES = s.ES || (s.ES = new Float64Array(B.N * 4)), SG = [];
+  const TT = TW && TW < Math.PI / 2 ? Math.tan(TW) : -1;
+  if (s.acc >= 1 / 60) {
+    for (let i = 0; i < nl; i++) EL[i] = E[B.links[i][0]].distanceTo(E[B.links[i][1]]);
+    for (const L of legs) for (let s2 = 0; s2 < 2; s2++) { const a = L[s2], b = L[s2 + 1], x = b.x - a.x, y = b.y - a.y, z = b.z - a.z; SG.push([a.x, a.y, a.z, x, y, z, x * x + y * y + z * z]); }
+    for (let k = C; k < B.N; k++) for (let q = 0; q < 4; q++) {
+      const S = SG[q], x = E[k].x - S[0], y = E[k].y - S[1], z = E[k].z - S[2], t = Math.max(0, Math.min(1, (x * S[3] + y * S[4] + z * S[5]) / S[6]));
+      ES[k * 4 + q] = Math.hypot(x - S[3] * t, y - S[4] * t, z - S[5] * t);
+    }
+  }
   while (s.acc >= 1 / 60) {
     s.acc -= 1 / 60; s.t += 1 / 60;
     for (let k = 0; k < B.N; k++) {
@@ -306,25 +318,25 @@ function skirtStep(r, dt, groundY) {
       P[k].lerp(E[k], SK.pull[j] * (onFloor ? 1 - SK.fric : 1));
     }
     for (let it = 0; it < SK.iters; it++) {
-      for (const [a, b] of B.links) {
-        const ja = Math.floor(a / C), jb = Math.floor(b / C), wa = ja ? 1 : 0, wb = jb ? 1 : 0; if (!wa && !wb) continue;
-        const d = SKV[3].subVectors(P[b], P[a]), L = d.length() || 1e-6, rl = E[a].distanceTo(E[b]), f = (L - rl) / L / (wa + wb);
-        P[a].addScaledVector(d, f * wa); P[b].addScaledVector(d, -f * wb);
+      for (let i = 0; i < nl; i++) {
+        const a = B.links[i][0], b = B.links[i][1], wa = a >= C ? 1 : 0, wb = b >= C ? 1 : 0; if (!wa && !wb) continue;
+        const A0 = P[a], B0 = P[b], x = B0.x - A0.x, y = B0.y - A0.y, z = B0.z - A0.z, L = Math.sqrt(x * x + y * y + z * z) || 1e-6, f = (L - EL[i]) / L / (wa + wb);
+        if (wa) { A0.x += x * f; A0.y += y * f; A0.z += z * f; } if (wb) { B0.x -= x * f; B0.y -= y * f; B0.z -= z * f; }
       }
       for (let k = C; k < B.N; k++) {
-        const j = Math.floor(k / C);
-        legs.forEach((L, li) => {
-          const cl = B.clear[k][li] * sc; if (cl > 0.6) return;
-          for (let s2 = 0; s2 < 2; s2++) {
-            const a = L[s2], ab = SKV[3].subVectors(L[s2 + 1], a), t = THREE.MathUtils.clamp(SKV[2].subVectors(P[k], a).dot(ab) / ab.lengthSq(), 0, 1);
-            const q = a.clone().addScaledVector(ab, t), d = P[k].clone().sub(q), dl = d.length(), cl2 = Math.min(cl, segDist(E[k], a, L[s2 + 1]));   // never push past the target itself
-            if (dl < cl2 && dl > 1e-5) P[k].copy(q).addScaledVector(d, cl2 / dl);
-          }
-        });
+        const j = Math.floor(k / C), p = P[k], e = E[k];
+        for (let q = 0; q < 4; q++) {
+          const cl = B.clear[k][q >> 1] * sc; if (cl > 0.6) continue;
+          const S = SG[q], ax = p.x - S[0], ay = p.y - S[1], az = p.z - S[2], t = Math.max(0, Math.min(1, (ax * S[3] + ay * S[4] + az * S[5]) / S[6]));
+          const x = ax - S[3] * t, y = ay - S[4] * t, z = az - S[5] * t, dl = Math.sqrt(x * x + y * y + z * z), cl2 = Math.min(cl, ES[k * 4 + q]);   // never push past the target itself
+          if (dl < cl2 && dl > 1e-5) { const m = cl2 / dl - 1; p.x += x * m; p.y += y * m; p.z += z * m; }
+        }
         if (TW) {   // twist limit: angle round the body's axis between the point and its target, clamped to +-TW (radius kept)
-          const ox = RC[j][0], oz = RC[j][1], px = P[k].x - ox, pz = P[k].z - oz, ex = E[k].x - ox, ez = E[k].z - oz;
-          let d = Math.atan2(pz, px) - Math.atan2(ez, ex); d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
-          if (Math.abs(d) > TW) { const q = -(d - Math.sign(d) * TW), cq = Math.cos(q), sq = Math.sin(q); P[k].x = ox + px * cq - pz * sq; P[k].z = oz + px * sq + pz * cq; }
+          const ox = RC[j][0], oz = RC[j][1], px = p.x - ox, pz = p.z - oz, ex = e.x - ox, ez = e.z - oz, dot = px * ex + pz * ez;
+          if (!(dot > 0 && Math.abs(pz * ex - px * ez) <= TT * dot)) {   // within the limit (nearly always): no need for the angle itself
+            let d = Math.atan2(pz, px) - Math.atan2(ez, ex); d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+            if (Math.abs(d) > TW) { const q = -(d - Math.sign(d) * TW), cq = Math.cos(q), sq = Math.sin(q); p.x = ox + px * cq - pz * sq; p.z = oz + px * sq + pz * cq; }
+          }
         }
         const off = SKV[3].subVectors(P[k], E[k]), lim = SK.reach[j] * sc; if (off.length() > lim) P[k].copy(E[k]).addScaledVector(off.normalize(), lim);
         const fl = SK.trail > 0 ? floorY : Math.min(floorY, E[k].y); if (P[k].y < fl) P[k].y = fl;   // without trail the walk itself dips the hem below the floor
@@ -1115,7 +1127,7 @@ function build(game, chapter, api) {
   O.flash = add(new THREE.PointLight(0xfff2d0, 0, 14, 1.2));
   O.girl = kid(0x3f6fc0, 0xfff0b0); O.girl.visible = false; O.girlLight = add(new THREE.PointLight(0xffe0a0, 0, 7, 1.4)); O.girlLabel = label("소녀", 0, 0, 160, { size: 0.24, color: "#f5d6a0" }); O.girlLabel.visible = false;
   O.cam = new THREE.Group();
-  { const b = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.22), lam(0x3a3f4c)); O.cam.add(b); O.camLed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), basic(0xff3030)); O.camLed.position.set(0, -0.02, 0.13); O.cam.add(O.camLed); O.camLight = new THREE.PointLight(0xff3030, 0.6, 2.5, 1.5); O.cam.add(O.camLight); }
+  { const b = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.22), lam(0x3a3f4c)); O.cam.add(b); O.camLed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), basic(0xff3030)); O.camLed.position.set(0, -0.02, 0.13); O.cam.add(O.camLed); O.camLight = add(new THREE.PointLight(0xff3030, 0, 2.5, 1.5)); }   // 12-14: kept in the scene, not under O.cam (like the bolts): hiding it with the camera changed the light count and recompiled every lit material
   add(O.cam); O.cam.visible = false; O.camLabel = label("감시카메라", 0, 0, 330, { size: 0.22, color: "#ff9a9a" }); O.camLabel.visible = false;
   if (chapter.girlDown) {
     // 12-09: the same girl (dressGirl in update), laid on her side with her bulb out
@@ -1272,8 +1284,8 @@ function sync(api, dt) {
   if (O.girlDown) { const du = O.girlDown.userData; dressGirl(O.girlDown);   // fallen: settle into the idle pose for a second, then hold still
     if (du.rig && (du.st = (du.st || 0) + fdt) < 1) stepRig(du.rig, O.girlDown, fdt, false, null); }
   const cp = api.camPos();
-  O.cam.visible = O.camLabel.visible = !!cp;
-  if (cp) { O.cam.position.copy(V(cp.x, cp.y, 280)); O.cam.lookAt(V(p.x, p.y, 120)); O.camLabel.position.copy(V(cp.x, cp.y, 330)); O.camLed.material.color.setHex(Math.sin(performance.now() / 260) > 0 ? 0xff3030 : 0x601010); }
+  O.cam.visible = O.camLabel.visible = !!cp; O.camLight.intensity = cp ? 0.6 : 0;
+  if (cp) { O.cam.position.copy(V(cp.x, cp.y, 280)); O.camLight.position.copy(O.cam.position); O.cam.lookAt(V(p.x, p.y, 120)); O.camLabel.position.copy(V(cp.x, cp.y, 330)); O.camLed.material.color.setHex(Math.sin(performance.now() / 260) > 0 ? 0xff3030 : 0x601010); }
   for (const id in O.rl) {
     const o = O.rl[id], seen = api.rlSeen(id); o.grp.visible = !seen; if (seen) continue;
     const b = 0.5 + 0.5 * Math.sin(performance.now() / 700 + o.x), nearK = L.clamp(1.6 - Math.hypot(o.x - g.S.pl.x, o.y - g.S.pl.y) / 360, 0.6, 1.6);
