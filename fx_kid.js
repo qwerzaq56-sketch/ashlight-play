@@ -295,6 +295,7 @@ FXK.busy = () => !!st.cast;
 const HP = V(), FW = V(), TMP = V();
 FXK.step = function (rig, dt) {
   if (!rig || !init()) return;
+  dt = Math.min(dt, 0.05);   // 12-11: story.js caps the sim step at 0.05 s; below 20 fps a 0.1 s cap ran the gathering ahead of the sim and dropped it before the throw
   const grp = rig.wrap.parent;   // O.pl
   // flash: the right arm reaches out
   if (st.reach) {

@@ -325,7 +325,7 @@ function stepPlayer(g, inp, dt) {
   if (p.freeze > 0) { p.freeze -= dt; inp = Object.assign({}, inp, { mx: 0, my: 0, use: false, hit: false, throwAt: null, shootAt: null }); }
   // umbrella over the head lamp: seen from half as far, slow, hands busy
   p.cover = !!(inp.cover && g.lv.allowCover && !p.off && !p.hide);
-  if (p.cover) inp = Object.assign({}, inp, { run: false, use: false, hit: false, throwAt: null, lureAt: null, shootAt: null });
+  if (p.cover) inp = Object.assign({}, inp, { run: false, hit: false, throwAt: null, lureAt: null, shootAt: null });   // 12-10: hooded the child can still use switches and fuse slots
   if (p.jar) inp = Object.assign({}, inp, { run: false });
   // stamina: running burns it; run dry and you are winded (no running) until it refills to stamRest
   const moveWish = hyp(inp.mx || 0, inp.my || 0) > 0.01 && !p.hide && !(p.freeze > 0);

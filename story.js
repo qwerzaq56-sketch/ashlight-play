@@ -112,6 +112,14 @@ function guide(dt, evs) {
 function setFloat(sp, text, sec, keysTo) { if (sp && window.SFX) SFX.voice(sp, text); floats.push({ sp, text, until: keysTo ? Infinity : simT + (sec || 4.5), keys: keysTo }); if (floats.length > 4) floats.splice(Math.max(0, floats.findIndex(f => !f.keys)), 1); }
 // first time a control is taught: the line stays until one of its keys is pressed (pressed[] names: "f", "q", "rclick", ...)
 function keyFloat(ks, text) { setFloat("", text, 0, ks); }
+// pressed Q / G with the hood up: one short line at once, replacing the last one (voice only every few seconds)
+const HOOD_LINE = "...후드부터 벗어야 해. (C: 후드 벗기)";
+function hoodSay() {
+  floats = floats.filter(f => !f.hood);
+  const voice = simT - (cs.hoodSayT ?? -9) > 3; cs.hoodSayT = voice ? simT : cs.hoodSayT;
+  if (voice) setFloat("나", HOOD_LINE, 2.5); else floats.push({ sp: "나", text: HOOD_LINE, until: simT + 2.5 });
+  floats[floats.length - 1].hood = 1;
+}
 function say(lines, done) { if (!lines.length) { if (done) done(); return; } release(); dlg = { items: lines.map(([sp, text]) => ({ sp, text })), i: 0, done }; }
 function talk(key, done) {
   const T = D.T[key], items = T.lines.map(([sp, text]) => ({ sp, text }));
@@ -837,9 +845,12 @@ function readInput() {
   if (ST.unlock.flash && !(cs.weakT > 0)) inp.hit = !!keys.q;   // Q only: a left click is for looking around and kept firing the flash by accident
   if (pressed.c && ST.unlock.hood && g.lv.allowCover) cs.hood = !cs.hood;
   inp.cover = !!cs.hood;
+  // hood up: the flash and the shot are blocked (sim.js), so say so on the press itself, not silently (12-10)
+  const hooded = cs.hood && g.lv.allowCover && !p.off && !p.hide;
+  if (hooded && ((pressed.q && ST.unlock.flash) || ((pressed.g || pressed.rclick) && ST.unlock.throw && g.lv.allowShoot))) hoodSay();
   // light shot: gathered in the hand first (FXK.CHARGE s), then thrown at the aim of that moment (fx_kid.js draws both)
-  // no light left (or hiding / switched off): no gathering at all; losing it mid-gather drops the shot (12-10)
-  const canShoot = g.S.pl.cells > 0 && !g.S.pl.hide && !g.S.pl.off;
+  // no light left (or hiding / switched off / hooded): no gathering at all; losing it mid-gather drops the shot (12-10)
+  const canShoot = g.S.pl.cells > 0 && !g.S.pl.hide && !g.S.pl.off && !hooded;
   if ((pressed.g || pressed.rclick) && ST.unlock.throw && g.lv.allowShoot && cs.charge == null && canShoot) { cs.charge = simT; if (window.FXK) FXK.charge(); }
   if (cs.charge != null) {
     if (simT < cs.charge || !ST.unlock.throw || !g.lv.allowShoot || !canShoot) { cs.charge = null; if (window.FXK && FXK.cancel) FXK.cancel(); }
